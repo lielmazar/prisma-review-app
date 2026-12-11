@@ -1,0 +1,85 @@
+# PRISMA review app
+
+A lean web app for the human decisions in the LLM-guided PRISMA review of ML/AI in sustainable
+hydrocarbon fuels research (RSER paper): blind screening by two or more reviewers,
+reconciliation, agreement statistics and CSV export.
+
+```
+Browser ──► CloudFront ──► S3 (web/: static HTML, JS, CSS)
+   │
+   └─ Bearer ID token ──► API Gateway (HTTP API, Cognito JWT authorizer) ──► Lambda (backend/) ──► S3 data bucket
+Sign-in: Cognito hosted UI, invited users only (groups: reviewers, admins)
+```
+
+## Blinding
+
+The backend, not the browser, enforces it:
+
+- a reviewer receives only a record's title, abstract, year, venue, type and link, and their own decision;
+- Claude's draft decision and other reviewers' decisions are returned only to admins, and only for
+  records that have all required decisions and that the admin (if also a reviewer) has already screened;
+- records are shown in a fixed random order, so the draft grouping cannot leak through order;
+- once an admin saves a final decision the record is locked for reviewers.
+
+## Data layout (data bucket, versioned and retained)
+
+| Key | Content |
+| --- | --- |
+| `queues/<q>/queue.json` | title, decision options, fields (for example value-chain stages), reviewers required |
+| `queues/<q>/records.json` | records in display order, with Claude's `draft` (hidden from reviewers) |
+| `queues/<q>/decisions/<user>/<record>.json` | one object per reviewer decision |
+| `queues/<q>/final/<record>.json` | reconciled decision, with the reviewers' decisions it was based on |
+| `audit/<q>/<time>-<user>-<record>.json` | append-only event log |
+
+Bucket versioning keeps every earlier version of every object.
+
+## Deploy
+
+Needs Python 3.11+, Node 18+, the AWS CLI with credentials for the target account, and
+`npm i -g aws-cdk`.
+
+```bash
+cd infra
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cdk bootstrap        # once per account and region
+cdk deploy           # prints AppUrl, DataBucket, UserPoolId, ApiUrl
+```
+
+The Cognito domain prefix defaults to `prisma-review-<account id>`; pass
+`-c cognito_prefix=<name>` to choose another.
+
+Then invite people and load a queue:
+
+```bash
+scripts/add_user.sh you@example.org reviewers admins
+scripts/add_user.sh second.screener@example.org reviewers
+python scripts/load_queue.py <path>/review_app_data/queues/domain-reviews
+```
+
+`load_queue.py` refuses to replace a queue's records once anyone has decided on it.
+
+## Develop locally
+
+```bash
+python scripts/load_queue.py <path>/queues/domain-reviews --local data
+python -m backend.dev_server --data data      # http://127.0.0.1:8000, pick a pretend user at top right
+python -m pytest
+```
+
+## Using it
+
+- **Screen**: `i` / `e` / `u` choose include, exclude or unsure; `1`–`9` toggle stages; Enter saves and
+  moves to your next undecided record; ← goes back. Ctrl+Enter saves from the note box.
+- **Reconcile** (admins): disagreements first; "Finalise full agreements" closes records where all reviewers
+  chose the same decision and stages.
+- **Agreement** (admins): Cohen's κ per reviewer pair (approximate 95% CI), percent agreement with Wilson
+  interval, Fleiss' κ, and each reviewer against Claude's draft.
+- **Export CSV** (admins): every record with the draft, each reviewer's decision and the final decision.
+
+## Next: engine runs on Spot
+
+The LLM review arms run longer than Lambda's 15 minutes. Planned: an AWS Batch compute environment on
+Fargate Spot (or EC2 Spot) running the Python engine as a container, reading inputs from and writing
+results to the same data bucket under `runs/<run id>/`, with checkpointing so a Spot interruption resumes
+rather than restarts. Its outputs then load into new queues here (for example the double-screened sample S).

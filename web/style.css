@@ -1,0 +1,57 @@
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e2dc;
+  --accent: #2f5d8a; --inc: #2e7d4f; --exc: #a33a2f; --uns: #9a6b00; --chip: #eef2f6;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 15px;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #17181a; --panel: #202226; --ink: #e8e8e4; --muted: #9a9a94; --line: #33353a;
+          --accent: #7fa8d6; --inc: #5cbf86; --exc: #e07a6e; --uns: #d9a640; --chip: #2a2e35; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.5; }
+a { color: var(--accent); }
+.top { display: flex; align-items: center; gap: 1.5rem; padding: .6rem 1.2rem; background: var(--panel);
+       border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+.brand { font-weight: 650; text-decoration: none; color: var(--ink); }
+#nav { display: flex; gap: 1rem; flex: 1; }
+#nav a { text-decoration: none; }
+#who { color: var(--muted); font-size: .9rem; display: flex; gap: .6rem; align-items: center; }
+main { max-width: 980px; margin: 1.5rem auto; padding: 0 1.2rem 4rem; }
+h1 { font-size: 1.35rem; margin: 0 0 1rem; }
+h2 { font-size: 1.1rem; margin: 1.6rem 0 .6rem; }
+.muted { color: var(--muted); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1.2rem 1.4rem; margin-bottom: 1rem; }
+.qrow { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: .5rem; }
+.bar > span { display: block; height: 100%; background: var(--accent); }
+.meta { color: var(--muted); font-size: .9rem; margin-bottom: .8rem; }
+.title { font-size: 1.15rem; font-weight: 600; margin: 0 0 .3rem; }
+.abstract { white-space: pre-wrap; max-height: 48vh; overflow: auto; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0 .6rem; }
+button { font: inherit; padding: .45rem .9rem; border-radius: 6px; border: 1px solid var(--line);
+         background: var(--panel); color: var(--ink); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+button.dec.sel[data-v="include"] { background: var(--inc); color: #fff; border-color: var(--inc); }
+button.dec.sel[data-v="exclude"] { background: var(--exc); color: #fff; border-color: var(--exc); }
+button.dec.sel[data-v="unsure"] { background: var(--uns); color: #fff; border-color: var(--uns); }
+kbd { font-size: .75rem; border: 1px solid var(--line); border-radius: 3px; padding: 0 .3rem; margin-left: .35rem; color: var(--muted); }
+.sel kbd { color: inherit; border-color: rgba(255, 255, 255, .55); }
+.chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: .4rem 0 .8rem; }
+.chip { padding: .2rem .65rem; border-radius: 99px; background: var(--chip); border: 1px solid transparent; font-size: .88rem; }
+.chip.sel { border-color: var(--accent); background: var(--accent); color: #fff; }
+textarea, select, input { font: inherit; width: 100%; padding: .45rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); }
+textarea { min-height: 3.2rem; }
+.nav2 { display: flex; justify-content: space-between; align-items: center; margin-top: .6rem; }
+table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; }
+.tag { font-size: .8rem; padding: .05rem .45rem; border-radius: 4px; background: var(--chip); }
+.tag.include { color: var(--inc); } .tag.exclude { color: var(--exc); } .tag.unsure { color: var(--uns); }
+.tag.disagree { background: var(--exc); color: #fff; } .tag.final { background: var(--inc); color: #fff; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+.lock { color: var(--uns); font-weight: 600; }
+#toast { position: fixed; bottom: 1.2rem; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
+         padding: .5rem 1rem; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+#toast.show { opacity: .92; }
+@media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } #nav { display: none; } }

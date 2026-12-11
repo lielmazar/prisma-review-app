@@ -1,0 +1,319 @@
+"""API for human screening decisions. Runs as one Lambda behind an HTTP API (Cognito JWT)
+or locally through dev_server.py.
+
+Blinding rules, enforced here rather than in the browser:
+- a reviewer only ever receives a record's bibliographic fields and their own decision;
+- Claude's draft and other reviewers' decisions are returned only by admin endpoints, and only
+  for records that have all required decisions and that the requesting admin has already
+  decided (when the admin is also a reviewer).
+"""
+import csv
+import io
+import json
+import re
+import time
+from collections import defaultdict
+
+try:
+    from . import stats
+    from .store import from_env
+except ImportError:  # Lambda: files sit at the package root
+    import stats
+    from store import from_env
+
+RID = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+QID = re.compile(r"^[a-z0-9-]{1,60}$")
+BLIND_FIELDS = ("id", "title", "abstract", "doi", "url", "year", "venue", "type", "authors")
+
+
+class HttpError(Exception):
+    def __init__(self, status, msg):
+        super().__init__(msg)
+        self.status, self.msg = status, msg
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+# ---------- queue helpers ----------
+
+def load_queue(store, q):
+    if not QID.match(q):
+        raise HttpError(404, "no such queue")
+    cfg = store.get_json(f"queues/{q}/queue.json")
+    if cfg is None:
+        raise HttpError(404, "no such queue")
+    recs = store.get_json(f"queues/{q}/records.json", [])
+    return cfg, recs
+
+
+def my_decided_ids(store, q, sub):
+    pre = f"queues/{q}/decisions/{sub}/"
+    return {k[len(pre):-5] for k in store.list_keys(pre) if k.endswith(".json")}
+
+
+def all_decisions(store, q):
+    """{rid: {sub: decision}} for every stored decision."""
+    pre = f"queues/{q}/decisions/"
+    keys = [k for k in store.list_keys(pre) if k.endswith(".json")]
+    out = defaultdict(dict)
+    for k, v in store.get_many(keys).items():
+        if v:
+            sub, rid = k[len(pre):-5].split("/", 1)
+            out[rid][sub] = v
+    return out
+
+
+def all_finals(store, q):
+    pre = f"queues/{q}/final/"
+    keys = [k for k in store.list_keys(pre) if k.endswith(".json")]
+    return {k[len(pre):-5]: v for k, v in store.get_many(keys).items() if v}
+
+
+def blind(rec):
+    return {k: rec.get(k) for k in BLIND_FIELDS if rec.get(k) not in (None, "")}
+
+
+def validate_decision(cfg, body):
+    dec = body.get("decision")
+    if dec not in [o["value"] for o in cfg["options"]]:
+        raise HttpError(400, "decision must be one of the queue's options")
+    fields = {}
+    for name, spec in cfg.get("fields", {}).items():
+        val = body.get("fields", {}).get(name)
+        if spec["type"] == "multi":
+            val = [v for v in (val or []) if v in spec["options"]]
+            if spec.get("required_when") == dec and not val:
+                raise HttpError(400, f"{spec['label']} is required for '{dec}'")
+        fields[name] = val
+    note = str(body.get("note") or "")[:2000]
+    return dec, fields, note
+
+
+# ---------- endpoints ----------
+
+def me(store, user, **_):
+    return user
+
+
+def list_queues(store, user, **_):
+    out = []
+    for k in store.list_keys("queues/"):
+        parts = k.split("/")
+        if len(parts) == 3 and parts[2] == "queue.json":
+            q = parts[1]
+            cfg, recs = load_queue(store, q)
+            mine = my_decided_ids(store, q, user["sub"]) if user["reviewer"] else set()
+            out.append({"id": q, "title": cfg["title"], "description": cfg.get("description", ""),
+                        "total": len(recs), "mine_done": len(mine & {r["id"] for r in recs})})
+    return out
+
+
+def get_queue(store, user, q, **_):
+    cfg, recs = load_queue(store, q)
+    mine = my_decided_ids(store, q, user["sub"])
+    return {**cfg, "id": q, "total": len(recs), "mine_done": len(mine & {r["id"] for r in recs}),
+            "order": [r["id"] for r in recs], "mine": sorted(mine)}
+
+
+def next_record(store, user, q, query, **_):
+    cfg, recs = load_queue(store, q)
+    mine = my_decided_ids(store, q, user["sub"])
+    after = query.get("after")
+    ids = [r["id"] for r in recs]
+    start = ids.index(after) + 1 if after in ids else 0
+    for r in recs[start:] + recs[:start]:
+        if r["id"] not in mine:
+            return {"record": blind(r)}
+    return {"record": None}
+
+
+def get_record(store, user, q, rid, **_):
+    cfg, recs = load_queue(store, q)
+    rec = next((r for r in recs if r["id"] == rid), None)
+    if rec is None:
+        raise HttpError(404, "no such record")
+    mine = store.get_json(f"queues/{q}/decisions/{user['sub']}/{rid}.json")
+    locked = store.get_json(f"queues/{q}/final/{rid}.json") is not None
+    return {"record": blind(rec), "mine": mine, "locked": locked}
+
+
+def put_decision(store, user, q, rid, body, **_):
+    if not user["reviewer"]:
+        raise HttpError(403, "only reviewers can screen")
+    cfg, recs = load_queue(store, q)
+    if not any(r["id"] == rid for r in recs):
+        raise HttpError(404, "no such record")
+    if store.get_json(f"queues/{q}/final/{rid}.json") is not None:
+        raise HttpError(409, "this record is already reconciled")
+    dec, fields, note = validate_decision(cfg, body)
+    obj = {"decision": dec, "fields": fields, "note": note, "reviewer": user["email"],
+           "sub": user["sub"], "ts": now()}
+    store.put_json(f"queues/{q}/decisions/{user['sub']}/{rid}.json", obj)
+    store.put_json(f"audit/{q}/{obj['ts']}-{user['sub']}-{rid}.json", {"event": "decision", "record": rid, **obj})
+    return obj
+
+
+def require_admin(user):
+    if not user["admin"]:
+        raise HttpError(403, "admins only")
+
+
+def reconcile(store, user, q, query, **_):
+    require_admin(user)
+    cfg, recs = load_queue(store, q)
+    need = cfg.get("reviewers_required", 2)
+    decs, finals = all_decisions(store, q), all_finals(store, q)
+    want = query.get("filter", "disagree")
+    out = []
+    for r in recs:
+        d = decs.get(r["id"], {})
+        if len(d) < need or (user["reviewer"] and user["sub"] not in d):
+            continue  # not complete, or the admin has not screened it yet: keep blind
+        labels = {v["decision"] for v in d.values()}
+        stages = {json.dumps(sorted(sum((v["fields"].get(f) or [] for f in v["fields"]), []))) for v in d.values()}
+        agree = len(labels) == 1
+        status = "final" if r["id"] in finals else ("agree" if agree else "disagree")
+        if want == "disagree" and status != "disagree":
+            continue
+        if want == "open" and status == "final":
+            continue
+        out.append({"record": blind(r), "draft": r.get("draft"), "decisions": list(d.values()),
+                    "final": finals.get(r["id"]), "status": status, "fields_differ": len(stages) > 1})
+    pending = sum(1 for r in recs if len(decs.get(r["id"], {})) < need)
+    return {"items": out, "pending_records": pending, "reviewers_required": need}
+
+
+def put_final(store, user, q, rid, body, **_):
+    require_admin(user)
+    cfg, recs = load_queue(store, q)
+    if not any(r["id"] == rid for r in recs):
+        raise HttpError(404, "no such record")
+    d = all_decisions(store, q).get(rid, {})
+    if len(d) < cfg.get("reviewers_required", 2):
+        raise HttpError(409, "not all reviewers have decided this record")
+    dec, fields, note = validate_decision(cfg, body)
+    obj = {"decision": dec, "fields": fields, "note": note, "by": user["email"], "ts": now(),
+           "basis": {v["reviewer"]: v["decision"] for v in d.values()}}
+    store.put_json(f"queues/{q}/final/{rid}.json", obj)
+    store.put_json(f"audit/{q}/{obj['ts']}-{user['sub']}-{rid}-final.json", {"event": "final", "record": rid, **obj})
+    return obj
+
+
+def queue_stats(store, user, q, **_):
+    require_admin(user)
+    cfg, recs = load_queue(store, q)
+    ids = [r["id"] for r in recs]
+    decs, finals = all_decisions(store, q), all_finals(store, q)
+    reviewers = {}
+    for rid in ids:
+        for sub, v in decs.get(rid, {}).items():
+            reviewers.setdefault(sub, v["reviewer"])
+    per = {reviewers[s]: sum(1 for rid in ids if s in decs.get(rid, {})) for s in reviewers}
+    subs = sorted(reviewers)
+    pairs = []
+    for i in range(len(subs)):
+        for j in range(i + 1, len(subs)):
+            a, b = subs[i], subs[j]
+            common = [rid for rid in ids if a in decs.get(rid, {}) and b in decs.get(rid, {})]
+            res = stats.cohen([decs[r][a]["decision"] for r in common], [decs[r][b]["decision"] for r in common])
+            if res:
+                pairs.append({"a": reviewers[a], "b": reviewers[b], **res})
+    full = [rid for rid in ids if subs and all(s in decs.get(rid, {}) for s in subs)]
+    fl = stats.fleiss([[decs[r][s]["decision"] for s in subs] for r in full]) if len(subs) >= 2 else None
+    # compare only where the draft took a side ("unsure" drafts are the borderline cases)
+    draft = {r["id"]: d for r in recs if (d := (r.get("draft") or {}).get("decision")) not in (None, "unsure")}
+    vs_draft = []
+    for s in subs:
+        common = [rid for rid in ids if s in decs.get(rid, {}) and draft.get(rid)]
+        res = stats.cohen([decs[r][s]["decision"] for r in common], [draft[r] for r in common])
+        if res:
+            vs_draft.append({"reviewer": reviewers[s], **res})
+    fin = {}
+    for v in finals.values():
+        fin[v["decision"]] = fin.get(v["decision"], 0) + 1
+    return {"records": len(ids), "decisions_per_reviewer": per, "pairwise_cohen": pairs,
+            "fleiss": fl, "reviewer_vs_claude_draft": vs_draft, "final_counts": fin,
+            "finalised": len(finals)}
+
+
+def export_csv(store, user, q, **_):
+    require_admin(user)
+    cfg, recs = load_queue(store, q)
+    decs, finals = all_decisions(store, q), all_finals(store, q)
+    reviewers = sorted({v["reviewer"] for d in decs.values() for v in d.values()})
+    fnames = list(cfg.get("fields", {}))
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    head = ["id", "title", "doi", "year", "draft_decision", "draft_stage", "draft_note"]
+    for rv in reviewers:
+        head += [f"{rv}:decision"] + [f"{rv}:{f}" for f in fnames] + [f"{rv}:note"]
+    head += ["final_decision"] + [f"final_{f}" for f in fnames] + ["final_note", "final_by"]
+    w.writerow(head)
+    for r in recs:
+        dr = r.get("draft") or {}
+        row = [r["id"], r.get("title", ""), r.get("doi", ""), r.get("year", ""),
+               dr.get("decision", ""), dr.get("stage", ""), dr.get("note", "")]
+        by_rev = {v["reviewer"]: v for v in decs.get(r["id"], {}).values()}
+        for rv in reviewers:
+            v = by_rev.get(rv) or {}
+            row += [v.get("decision", "")] + [";".join(v.get("fields", {}).get(f) or []) for f in fnames] + [v.get("note", "")]
+        fv = finals.get(r["id"]) or {}
+        row += [fv.get("decision", "")] + [";".join(fv.get("fields", {}).get(f) or []) for f in fnames] + [fv.get("note", ""), fv.get("by", "")]
+        w.writerow(row)
+    return buf.getvalue()
+
+
+ROUTES = [
+    ("GET", r"^/api/me$", me),
+    ("GET", r"^/api/queues$", list_queues),
+    ("GET", r"^/api/queues/(?P<q>[^/]+)$", get_queue),
+    ("GET", r"^/api/queues/(?P<q>[^/]+)/next$", next_record),
+    ("GET", r"^/api/queues/(?P<q>[^/]+)/records/(?P<rid>[^/]+)$", get_record),
+    ("PUT", r"^/api/queues/(?P<q>[^/]+)/records/(?P<rid>[^/]+)/decision$", put_decision),
+    ("GET", r"^/api/queues/(?P<q>[^/]+)/reconcile$", reconcile),
+    ("PUT", r"^/api/queues/(?P<q>[^/]+)/records/(?P<rid>[^/]+)/final$", put_final),
+    ("GET", r"^/api/queues/(?P<q>[^/]+)/stats$", queue_stats),
+    ("GET", r"^/api/queues/(?P<q>[^/]+)/export$", export_csv),
+]
+
+
+def dispatch(store, user, method, path, query, body):
+    for m, pat, fn in ROUTES:
+        mt = re.match(pat, path)
+        if mt and m == method:
+            kw = mt.groupdict()
+            if "rid" in kw and not RID.match(kw["rid"]):
+                raise HttpError(404, "no such record")
+            return fn(store, user, query=query or {}, body=body or {}, **kw)
+    raise HttpError(404, "not found")
+
+
+def user_from_claims(c):
+    groups = c.get("cognito:groups") or []
+    if isinstance(groups, str):  # HTTP API passes arrays as "[a b]"
+        groups = groups.strip("[]").replace(",", " ").split()
+    return {"sub": c["sub"], "email": c.get("email", c["sub"]),
+            "admin": "admins" in groups, "reviewer": "reviewers" in groups}
+
+
+_store = None
+
+
+def handler(event, context):
+    global _store
+    _store = _store or from_env()
+    try:
+        claims = event["requestContext"]["authorizer"]["jwt"]["claims"]
+        user = user_from_claims(claims)
+        body = json.loads(event.get("body") or "{}") if event.get("body") else {}
+        res = dispatch(_store, user, event["requestContext"]["http"]["method"], event["rawPath"],
+                       event.get("queryStringParameters"), body)
+        if isinstance(res, str):
+            return {"statusCode": 200, "headers": {"content-type": "text/csv; charset=utf-8"}, "body": res}
+        return {"statusCode": 200, "headers": {"content-type": "application/json"}, "body": json.dumps(res)}
+    except HttpError as e:
+        return {"statusCode": e.status, "headers": {"content-type": "application/json"}, "body": json.dumps({"error": e.msg})}
+    except (KeyError, json.JSONDecodeError):
+        return {"statusCode": 400, "headers": {"content-type": "application/json"}, "body": json.dumps({"error": "bad request"})}

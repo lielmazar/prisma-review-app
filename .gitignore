@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+infra/cdk.out/
+cdk.out/
+# research data never goes in the repo: queues, abstracts and decisions live in S3
+data/
+*.records.json
+records.json
