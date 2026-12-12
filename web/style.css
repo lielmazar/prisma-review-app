@@ -155,6 +155,8 @@ main:has(.gantt) { max-width: 1240px; }
 /* automatic runs, step facts, protocol */
 .autotag { font-size: .68rem; margin-left: .35rem; padding: .02rem .35rem; border-radius: 3px; border: 1px solid var(--script); color: var(--script); white-space: nowrap; }
 .autotag.running { background: var(--script); color: #fff; }
+.autotag.ready { border-color: var(--inc); color: var(--inc); font-weight: 600; }
+.tag.auto-ready { color: var(--inc); font-weight: 600; }
 .autotag.failed { border-color: var(--exc); color: var(--exc); }
 .autobox { margin-top: .35rem; }
 .autorow { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .25rem; }

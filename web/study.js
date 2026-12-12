@@ -16,7 +16,7 @@ function barStyle(actors) {
   return `background:repeating-linear-gradient(135deg,var(--${a}) 0 7px,var(--${b}) 7px 14px)`;
 }
 
-const AUTO_LABEL = { done: "done", running: "running", waiting: "waiting", due: "due", failed: "failed", succeeded: "ran" };
+const AUTO_LABEL = { done: "done", running: "running", waiting: "waiting", ready: "ready to run", failed: "failed" };
 function factInput(f, p) {
   const id = `fact_${f.name}`;
   if (f.type === "bool") return `<label class="check"><input type="checkbox" id="${id}" ${f.value ? "checked" : ""}> ${esc(f.label)}</label>`;
@@ -33,8 +33,8 @@ async function viewHome() {
   const autoTag = (s) => {
     if (!s.auto) return "";
     const ts = autoBy[s.id] || [];
-    const st = ts.some((t) => t.state === "running") ? "running" : ts.some((t) => t.state === "failed") ? "failed" : "";
-    return `<span class="autotag ${st}" title="Starts by itself when what it waits for is done">auto${st ? ` · ${st}` : ""}</span>`;
+    const st = ["running", "failed", "ready"].find((x) => ts.some((t) => t.state === x));
+    return st ? `<span class="autotag ${st}" title="A pipeline command a researcher runs from here">${st === "ready" ? "▶ ready to run" : st}</span>` : "";
   };
   const next = p.steps.filter((s) => s.status === "in progress").concat(
     p.steps.filter((s) => s.status === "not started" && s.after.every((a) => p.steps.find((x) => x.id === a).status === "done"))).slice(0, 4);
@@ -62,11 +62,11 @@ async function viewHome() {
       ${s.last_job ? `<div><span class="muted">Last run:</span> <code>${esc(s.last_job.command)}</code> · ${esc(s.last_job.status)} ·
         ${esc((s.last_job.finished || s.last_job.started || "").replace("T", " ").slice(0, 16))} UTC${s.last_job.summary ? ` · ${esc(s.last_job.summary)}` : ""}</div>` : ""}
       <div><span class="muted">Feeds the paper:</span> ${s.paper.filter((x) => x !== "—").map((x) => `<span class="tag">§ ${esc(x)}</span>`).join(" ") || "—"}</div>
-      ${s.auto && !autoBy[s.id] ? `<div class="autobox muted">Automatic: starts by itself when what it waits for is done${s.actors.includes("ai") ? " and the cost cap is recorded" : ""}; its commands appear here once the models are recorded.</div>` : ""}
-      ${autoBy[s.id] ? `<div class="autobox"><div class="muted">Automatic: starts by itself when what it waits for is done${s.actors.includes("ai") ? " and the cost cap is recorded" : ""}.</div>
+      ${s.auto && !autoBy[s.id] ? `<div class="autobox muted">Run from here: its commands appear once the models are recorded, and become ready when what they wait for is done${s.actors.includes("ai") ? " and the cost cap is recorded" : ""}.</div>` : ""}
+      ${autoBy[s.id] ? `<div class="autobox"><div class="muted">Run from here: a command becomes ready when what it waits for is done${s.actors.includes("ai") ? " and the cost cap is recorded" : ""}.</div>
         ${autoBy[s.id].map((t) => `<div class="autorow"><code>${esc(t.title)}</code> <span class="tag auto-${esc(t.state)}">${esc(AUTO_LABEL[t.state] || t.state)}</span>
           <span class="small">${esc(t.why || "")}${t.last && t.last.log ? ` · <a href="${esc(t.last.log)}" target="_blank" rel="noopener">log</a>` : ""}${t.last && t.last.error ? ` · ${esc(t.last.error)}` : ""}</span>
-          ${["running", "done"].includes(t.state) ? "" : `<button class="small" data-run="${esc(t.key)}">Run now</button>`}</div>`).join("")}</div>` : ""}
+          ${["ready", "failed"].includes(t.state) ? `<button class="small primary" data-run="${esc(t.key)}">${t.state === "failed" ? "Run again" : "Run"}</button>` : ""}</div>`).join("")}</div>` : ""}
       ${["lock", "freeze", "outcomes", "deposit"].includes(s.id) ? `<div><a href="#" data-files="${esc(s.id)}">Files</a> <span class="files" id="files-${esc(s.id)}"></span></div>` : ""}
       ${s.facts.length ? `<form class="facts" data-item="${esc(s.id)}">${s.facts.map((f) => `<span>${factInput(f, p)}</span>`).join(" ")}
         <button class="primary small" type="submit">Save</button></form>` : ""}
@@ -84,16 +84,19 @@ async function viewHome() {
       <div><div class="muted small">AI cost</div><div>estimate ${esc(p.cost_total.label)}</div>
         <div class="small">spent ${money(p.spent_usd)} · cap ${money(p.cost_cap_usd)}</div>
         <div class="muted small">pool of ${Number(p.pool || p.assumptions.pool).toLocaleString("en-US")} records${p.pool ? "" : " (drafted filter, not yet run)"}</div>
-        <div class="muted small">automatic runs: ${au.checked ? `checked ${esc(au.checked.slice(11, 16))} UTC · ${(au.tasks || []).filter((t) => t.state === "running").length} running` : "not checked yet"}</div></div>
+        <div class="muted small">pipeline: ${(au.tasks || []).filter((t) => t.state === "ready").length} ready to run · ${(au.tasks || []).filter((t) => t.state === "running").length} running</div></div>
     </div>
     <div class="card"><div class="muted small">Next</div>${next.map((s) => `<div>• ${esc(s.title)} <span class="actors">${s.actors.map((a) => `<span class="actor ${a}">${ACTOR[a]}</span>`).join("")}</span></div>`).join("") || "Nothing left"}</div>
+    ${(au.tasks || []).some((t) => ["ready", "failed"].includes(t.state)) ? `<div class="card"><div class="small muted">Ready to run</div>${(au.tasks || []).filter((t) => ["ready", "failed"].includes(t.state)).map((t) =>
+      `<div class="qrow" style="margin-top:.4rem"><span>${esc(p.steps.find((x) => x.id === t.item).title)} · <code>${esc(t.title)}</code>${t.state === "failed" ? ` <span class="tag auto-failed">last run failed</span>` : ""}</span>
+        <button class="primary small" data-run="${esc(t.key)}">${t.state === "failed" ? "Run again" : "Run"}</button></div>`).join("")}</div>` : ""}
     ${mine.length ? `<div class="card"><div class="small muted">Your screening</div>${mine.map((q) =>
       `<div class="qrow" style="margin-top:.4rem"><span>${esc(q.title)} — you decided ${q.mine_done}; ${q.open_to_me} still open to you</span>
         <button class="primary" onclick="location.hash='#/q/${q.id}/screen'">Continue</button></div>`).join("")}</div>` : ""}
     <h2>Work plan</h2>
     <div class="card gantt">
-      <div class="glegend"><span class="actor human">Human</span> <span class="actor script">Script</span> <span class="actor ai">AI</span> <span class="autotag">auto</span>
-        <span class="muted small">· auto: starts by itself when what it waits for is done · bars that share a column can run in parallel · no dates · the filled part is done ·
+      <div class="glegend"><span class="actor human">Human</span> <span class="actor script">Script</span> <span class="actor ai">AI</span> <span class="autotag ready">▶ ready to run</span>
+        <span class="muted small">· ready to run: open the row and press Run · bars that share a column can run in parallel · no dates · the filled part is done ·
         <span class="critkey"></span> critical path · click a row for how to do it</span></div>
       ${p.phases.map((ph) => `<div class="gphase">${esc(ph)}</div>${p.steps.filter((s) => s.phase === ph).map(row).join("")}`).join("")}
       <div class="muted small" style="margin-top:.6rem">AI cost estimates: list prices of 12 Dec 2026 for a proprietary model through a batch
@@ -123,7 +126,7 @@ async function viewHome() {
   document.querySelectorAll("[data-run]").forEach((b) => b.onclick = async (e) => {
     e.stopPropagation();
     b.disabled = true;
-    try { await api("PUT", `/api/auto/${b.dataset.run}/run`, {}); toast("Started"); viewHome(); } catch (err) { toast(err.message); b.disabled = false; }
+    try { await api("PUT", `/api/auto/${b.dataset.run}/run`, {}); toast("Started; it shows as running"); viewHome(); } catch (err) { toast(err.message); b.disabled = false; }
   });
   document.querySelectorAll("[data-files]").forEach((a) => a.onclick = async (e) => {
     e.preventDefault();
@@ -252,7 +255,7 @@ async function viewSplit() {
         <table><tr><th>Stage</th><th>Seed reviews</th><th>Evaluation reviews</th></tr>${Object.entries(split.stages).map(([st, v]) =>
           `<tr><td>${esc(sc.stages[st] || st)}</td><td>${v.seed.length}</td><td>${v.evaluation.length}</td></tr>`).join("")}</table>`
       : `<p class="muted">Half of each stage's confirmed reviews become seeds (to build the searches), half evaluation reviews (their cited works become the known studies). It can be drawn once, after all ${dom.records || 254} candidates are reconciled (now ${dom.final || 0}).</p>
-        <p class="muted small">It is drawn by itself with seed 20261212 a few minutes after the last candidate is reconciled, unless someone draws it first here.</p>
+        <p class="muted small">Once every candidate is reconciled, draw it here, or run it from its row on the work plan (seed 20261212).</p>
         <div class="qrow"><input id="seed" type="number" placeholder="Seed, e.g. 20261212" style="max-width:16rem"><button class="primary" id="draw">Draw the split</button></div>`}
     </div>
     <div class="card"><h2 style="margin-top:0">Lock of the human reference set</h2>

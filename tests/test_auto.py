@@ -7,7 +7,6 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-os.environ["AUTO_LOCK_WAIT"] = "0"
 from backend import app, auto, oauth, protocol, research_mcp, study  # noqa: E402
 from backend.store import LocalStore  # noqa: E402
 
@@ -42,36 +41,41 @@ def started_argv(r):
     return [a for _, a, _ in r.started]
 
 
-def test_auto_runs_what_is_ready_and_nothing_twice(store, monkeypatch):
-    r = FakeRunner()
-    out = auto.tick(store, r)
-    assert started_argv(r) == [["check"]]
-    rows = {x["key"]: x for x in out["tasks"]}
-    assert rows["search-strategy-s1"]["state"] == "waiting" and "Write the Boolean" in rows["search-strategy-s1"]["why"]
-    auto.tick(store, r)
-    assert started_argv(r) == [["check"]]  # still running: not started again
+def rows(store, r):
+    return {x["key"]: x for x in auto.evaluate(store, r)["tasks"]}
 
-    # the check ends; the connectors work, the queries are written, the split is drawn: the searches start
+
+def test_nothing_starts_by_itself_ready_steps_run_at_a_click(store):
+    r = FakeRunner()
+    st = rows(store, r)
+    assert r.started == []  # looking never starts anything
+    assert st["check"]["state"] == "ready"
+    assert st["search-strategy-s1"]["state"] == "waiting" and "Write the Boolean" in st["search-strategy-s1"]["why"]
+    with pytest.raises(study.StudyError) as e:  # not ready: refused
+        auto.run_now(store, r, R, "search-strategy-s1")
+    assert e.value.status == 409
+    auto.run_now(store, r, R, "check")
+    assert started_argv(r) == [["check"]] and rows(store, r)["check"]["state"] == "running"
+    with pytest.raises(study.StudyError) as e:
+        auto.run_now(store, r, R, "check")
+    assert "already running" in e.value.msg
+
+    # the check ends; the connectors work, the queries are written, the split is drawn: the searches become ready
     r.end(["check"])
     store.put_json("study/connectors.json", {"checked": "2026-12-12", "results": {k: {"ok": True, "detail": ""} for k in "abcd"}})
     store.put_json("study/split.json", {"seed": 1, "drawn": "2026-12-12T00:00:00Z", "stages": {}})
     for k in ("query_s1", "query_s2", "query_s6"):
         study.put_item(store, R, "prompt_versions", "new", {"kind": k, "version": "v1", "text": f"filter=x:{k}", "date": "2026-12-12"})
-    out = auto.tick(store, r)
-    assert started_argv(r)[1:] == [["known-items"], ["search", "--strategy", "s1"], ["search", "--strategy", "s2"]]
-    rows = {x["key"]: x for x in out["tasks"]}
-    assert rows["check"]["state"] == "done" and rows["search-strategy-s4"]["state"] == "due"  # three builds at most
+    st = rows(store, r)
+    assert st["check"]["state"] == "done" and st["search-strategy-s1"]["state"] == "ready" and st["known-items"]["state"] == "ready"
+    assert started_argv(r) == [["check"]]  # still only the one run a researcher started
 
-    # a failure is retried after half an hour, not before
+    # a failed run is shown as failed and can be run again
+    auto.run_now(store, r, R, "search-strategy-s1")
     r.end(["search", "--strategy", "s1"], "failed")
-    out = auto.tick(store, r)
-    rows = {x["key"]: x for x in out["tasks"]}
-    assert rows["search-strategy-s1"]["state"] == "failed" and started_argv(r)[-1] == ["search", "--strategy", "s4"]
-    t0 = auto.now_ts()
-    monkeypatch.setattr(auto, "now_ts", lambda: t0 + 31 * 60)
-    r.end(["search", "--strategy", "s2"])
-    auto.tick(store, r)
-    assert started_argv(r)[-1] == ["search", "--strategy", "s1"]
+    assert rows(store, r)["search-strategy-s1"]["state"] == "failed"
+    led = auto.run_now(store, r, R, "search-strategy-s1")
+    assert led["runs"][-1]["by"] == "a@x" and started_argv(r)[-1] == ["search", "--strategy", "s1"]
 
 
 def test_ai_steps_wait_for_the_cost_cap(store):
@@ -79,60 +83,48 @@ def test_ai_steps_wait_for_the_cost_cap(store):
     store.put_json("study/split.json", {"seed": 1, "drawn": "2026-12-12T00:00:00Z", "stages": {}})
     study.put_item(store, R, "models", "m1", {"name": "M", "version_id": "v1", "kind": "proprietary", "api": "fake"})
     study.put_item(store, R, "models", "m2", {"name": "O", "version_id": "v2", "kind": "open", "api": "fake"})
-    out = auto.tick(store, r)
-    rows = {x["key"]: x for x in out["tasks"]}
-    assert rows["search-strategy-s5-model-m1"]["state"] == "waiting" and "cost cap" in rows["search-strategy-s5-model-m1"]["why"]
+    st = rows(store, r)
+    assert st["search-strategy-s5-model-m1"]["state"] == "waiting" and "cost cap" in st["search-strategy-s5-model-m1"]["why"]
+    with pytest.raises(study.StudyError):
+        auto.run_now(store, r, R, "search-strategy-s5-model-m1")
     study.put_settings(store, R, {"cost_cap_usd": 100})
-    r.end(["check"])
-    auto.tick(store, r)
-    assert ["search", "--strategy", "s5", "--model", "m1"] in started_argv(r)
+    assert rows(store, r)["search-strategy-s5-model-m1"]["state"] == "ready"
 
 
-def test_split_is_drawn_in_place_when_the_reviews_are_reconciled(store):
+def test_split_is_drawn_by_its_run_button(store):
     q = study.DOMAIN_Q
     store.put_json(f"queues/{q}/queue.json", {"title": "Domain reviews", "reviewers_required": 2, "tree_field": "primary"})
     store.put_json(f"queues/{q}/records.json", [{"id": f"d{i}", "title": "t"} for i in range(4)])
     r = FakeRunner()
-    auto.tick(store, r)
-    assert not store.get_json("study/split.json")
+    assert rows(store, r)["split"]["state"] == "waiting"
     for i in range(4):
         for sub in ("a", "b"):
             store.put_json(f"queues/{q}/decisions/{sub}/d{i}.json", {"decision": "include", "reviewer": sub})
         store.put_json(f"queues/{q}/final/d{i}.json", {"decision": "include", "fields": {"primary": "CHEM"}})
-    out = auto.tick(store, r)
+    assert rows(store, r)["split"]["state"] == "ready" and not store.get_json("study/split.json")
+    auto.run_now(store, r, R, "split")
     sp = store.get_json("study/split.json")
     assert sp["seed"] == auto.SPLIT_SEED and len(sp["stages"]["CHEM"]["seed"]) == 2
-    assert {x["key"]: x for x in out["tasks"]}["split"]["state"] == "succeeded"
-    assert {x["key"]: x for x in auto.tick(store, r)["tasks"]}["split"]["state"] == "done"
+    assert rows(store, r)["split"]["state"] == "done" and r.started == []
 
 
-def test_run_now_and_state_endpoint(store):
+def test_run_and_state_endpoints(store):
     r = FakeRunner()
     app.RUNNER = r
     try:
-        led = app.dispatch(store, R, "PUT", "/api/auto/enrich/run", {}, {})
-        assert led["runs"][-1]["by"] == "a@x" and started_argv(r) == [["enrich"]]
+        assert {x["key"]: x for x in app.dispatch(store, R, "GET", "/api/auto", {}, {})["tasks"]}["check"]["state"] == "ready"
+        assert r.started == []
+        led = app.dispatch(store, R, "PUT", "/api/auto/check/run", {}, {})
+        assert led["runs"][-1]["by"] == "a@x" and started_argv(r) == [["check"]]
         with pytest.raises(app.HttpError) as e:
-            app.dispatch(store, R, "PUT", "/api/auto/enrich/run", {}, {})
+            app.dispatch(store, R, "PUT", "/api/auto/check/run", {}, {})
         assert e.value.status == 409
         with pytest.raises(app.HttpError) as e:
-            app.dispatch(store, {"sub": "n", "email": "n@x"}, "PUT", "/api/auto/samples/run", {}, {})
+            app.dispatch(store, {"sub": "n", "email": "n@x"}, "PUT", "/api/auto/check/run", {}, {})
         assert e.value.status == 403
-        auto.tick(store, r)
-        st = app.dispatch(store, R, "GET", "/api/auto", {}, {})
-        assert {x["key"]: x for x in st["tasks"]}["enrich"]["state"] == "running"
+        assert {x["key"]: x for x in app.dispatch(store, R, "GET", "/api/auto", {}, {})["tasks"]}["check"]["state"] == "running"
     finally:
         app.RUNNER = None
-
-
-def test_scheduled_event_runs_a_tick(store, monkeypatch):
-    r = FakeRunner()
-    monkeypatch.setattr(app, "_store", store)
-    monkeypatch.setattr(app, "RUNNER", r)
-    out = app.handler({"auto": "tick"}, None)
-    assert out["started"] == ["check"]
-    out = app.handler({"source": "aws.codebuild", "detail": {}}, None)
-    assert out["started"] == []
 
 
 # ---------------------------------------------------------------- protocol

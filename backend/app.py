@@ -402,7 +402,7 @@ def runner():
 
 
 def auto_state(store, user, **_):
-    return auto.state(store)
+    return auto.state(store, runner())
 
 
 def auto_run(store, user, key, **_):
@@ -410,7 +410,7 @@ def auto_run(store, user, key, **_):
 
 
 def list_files(store, user, query, **_):
-    """Files the automatic runs wrote (hash files, exports, the deposit bundle), with download links valid 1 hour."""
+    """Files the pipeline runs wrote (hash files, exports, the deposit bundle), with download links valid 1 hour."""
     item = query.get("item", "")
     if item and not re.match(r"^[a-z-]{1,40}$", item):
         raise HttpError(400, "bad item")
@@ -496,8 +496,6 @@ def mcp_and_oauth(event):
 def handler(event, context):
     global _store
     _store = _store or from_env()
-    if event.get("auto") or event.get("source") == "aws.codebuild":  # the schedule, or a pipeline build that ended
-        return auto.tick(_store, runner())
     p = event.get("rawPath", "")
     if p in ("/mcp", "/mcp/research") or p.startswith("/oauth/") or p.startswith("/.well-known/"):
         return mcp_and_oauth(event)

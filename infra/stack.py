@@ -10,8 +10,6 @@ from aws_cdk import (
     aws_cloudfront_origins as origins,
     aws_codebuild as codebuild,
     aws_cognito as cognito,
-    aws_events as events,
-    aws_events_targets as targets,
     aws_iam as iam,
     aws_lambda as lambda_,
     aws_s3 as s3,
@@ -34,7 +32,7 @@ class PrismaReviewStack(Stack):
                          block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
                          encryption=s3.BucketEncryption.S3_MANAGED,
                          removal_policy=RemovalPolicy.RETAIN,
-                         # the automatic-run bookkeeping is rewritten every few minutes: keep its old versions a week only
+                         # the run bookkeeping changes with every build: keep its old versions a week only
                          lifecycle_rules=[s3.LifecycleRule(id="auto-bookkeeping", prefix="study/auto/",
                                                            noncurrent_version_expiration=Duration.days(7))])
         web = s3.Bucket(self, "Web", enforce_ssl=True,
@@ -147,12 +145,7 @@ class PrismaReviewStack(Stack):
                                                   resources=[pool.user_pool_arn]))
         fn.add_to_role_policy(iam.PolicyStatement(actions=["codebuild:StartBuild", "codebuild:BatchGetBuilds"],
                                                   resources=[pipeline.project_arn]))
-        # The automatic runs (backend/auto.py): check every five minutes, and as soon as a pipeline build ends.
-        tick = targets.LambdaFunction(fn, event=events.RuleTargetInput.from_object({"auto": "tick"}))
-        events.Rule(self, "AutoTick", schedule=events.Schedule.rate(Duration.minutes(5)), targets=[tick])
-        events.Rule(self, "AutoOnBuildEnd", targets=[tick], event_pattern=events.EventPattern(
-            source=["aws.codebuild"], detail_type=["CodeBuild Build State Change"],
-            detail={"project-name": [pipeline.project_name], "build-status": ["SUCCEEDED", "FAILED", "STOPPED"]}))
+
         lam = integ.HttpLambdaIntegration("Lambda", fn)
         api.add_routes(path="/api/{proxy+}", methods=[apigw.HttpMethod.GET, apigw.HttpMethod.PUT], integration=lam)
         # The MCP endpoint and OAuth front check tokens themselves, so that unauthenticated requests get the

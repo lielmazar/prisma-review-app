@@ -1,25 +1,17 @@
-"""Starts the scripted steps of the work plan by themselves, as soon as what they wait for is done.
+"""Pipeline steps that a researcher runs from the work plan with one button.
 
-Every five minutes (an EventBridge schedule) and whenever a pipeline build ends, the API Lambda calls tick(). It
-computes the plan (study.plan), works out which pipeline commands are due, and starts each one as a build of the
-pipeline project (CodeBuild runs `python -m pipeline <args>` on a copy of this repository, with the same job log).
+Nothing starts by itself. Each time the homepage asks (GET /api/auto), the API works out, for every pipeline command
+of the plan, whether it is ready to run: everything its work item waits for is done (the dependencies of
+backend/plan_spec.py), its own result is not there yet, it is not running, and, for an AI step, the cost cap has been
+recorded. A ready command shows a Run button; pressing it starts the command as a build of the pipeline project
+(CodeBuild runs `python -m pipeline <args>` on a copy of this repository, with the same job log), and the page shows
+it running, then done or failed, with a link to its log.
 
-A task is due when
-- every item its plan item waits for is done (the dependencies of backend/plan_spec.py),
-- its own result is not there yet (a search run recorded, a queue loaded, a lock written, ...),
-- it is not running already, and at most MAX_RUNNING builds are running,
-- for an AI task: the cost cap has been recorded (the pipeline also stops before passing it).
-A failed task is tried again after RETRY_AFTER, at most MAX_FAILS times in a row; then it waits for a researcher to
-press Run now. A task that ended well but whose result is still missing (a batch still processing at the model
-provider) runs again after its own interval.
-
-Not automatic, on purpose: everything people do; the AI raters' ratings (their own MCP accounts); prompt
+Not offered as a button, on purpose: everything people do; the AI raters' ratings (their own MCP accounts); prompt
 development (people read the misses); public commits of the hashes; the Zenodo upload.
 
 Keys:
-  study/auto/tasks/<key>.json    one task: its command and every build started for it
-  study/auto/state.json          the last tick: each task's state, for the homepage
-  study/auto/lock.json           keeps two ticks from starting the same task
+  study/auto/tasks/<key>.json    one command: every build started for it, by whom
 """
 import json
 import os
@@ -32,13 +24,10 @@ try:
 except ImportError:
     import study
 
-MAX_RUNNING = 3
-MAX_FAILS = 3
-RETRY_AFTER = 30 * 60
-AGAIN_AFTER = 6 * 3600
+MAX_RUNNING = 3  # the pipeline project's concurrent build limit
 RERUN_DAYS = 90
 SPLIT_SEED = 20261212
-PIPE_USER = {"sub": "pipeline", "email": "automatic run", "researcher": True}
+PIPE_USER = {"sub": "pipeline", "email": "pipeline", "researcher": True}
 IN_FLIGHT = ("queued", "running")
 
 
@@ -62,8 +51,8 @@ def task_key(argv):
 
 
 class Task:
-    def __init__(self, item, argv, done, ai=False, again=AGAIN_AFTER, ready=True, why="", inline=None, title=""):
-        self.item, self.argv, self.done, self.ai, self.again = item, argv, bool(done), ai, again
+    def __init__(self, item, argv, done, ai=False, ready=True, why="", inline=None, title=""):
+        self.item, self.argv, self.done, self.ai = item, argv, bool(done), ai
         self.ready, self.why, self.inline = ready, why, inline
         self.key = task_key(argv) if argv else item
         self.title = title or ("python -m pipeline " + " ".join(argv) if argv else item)
@@ -71,7 +60,7 @@ class Task:
 
 # ---------------------------------------------------------------- what is due
 def tasks(store, p):
-    """Every automatic task of the plan, with whether its result is there and any extra condition."""
+    """Every pipeline command of the plan, with whether its result is there and any extra condition."""
     st = {x["id"]: x for x in p["steps"]}
     s = p["settings"]
     qp = p["queues"]
@@ -84,7 +73,7 @@ def tasks(store, p):
     reruns = {x["strategy"] for x in searches if x.get("rerun") and x.get("n_ids")}
     locks = {l["name"] for l in study.list_locks(store, None) if l}
     done = lambda iid: st[iid]["status"] == "done"
-    out = [Task("access", ["check"], done("access"), again=12 * 3600)]
+    out = [Task("access", ["check"], done("access"))]
 
     out.append(Task("split", None, bool(store.get_json("study/split.json")), inline=draw_split,
                     title=f"draw the seed/evaluation split (seed {SPLIT_SEED})"))
@@ -115,14 +104,13 @@ def tasks(store, p):
             open_batches = any((store.get_json(k) or {}).get("batches_open")
                                for k in store.list_keys(f"study/pipeline/screen/{m}-r{r}-union-") if k.endswith("/state.json"))
             verb = "collect" if open_batches else "screen"
-            out.append(Task("screen", [verb, "--model", m, "--repeat", str(r)], bool(mine), ai=True,
-                            again=20 * 60 if open_batches else AGAIN_AFTER))
+            out.append(Task("screen", [verb, "--model", m, "--repeat", str(r)], bool(mine), ai=True))
     out.append(Task("fulltext", ["fulltext"], done("fulltext")))
     for m in llms:
         for r in (1, 2, 3):
             got = any(x.get("model") == m and str(x.get("repeat")) == str(r) and x.get("stage") == "full-text" for x in runs)
             out.append(Task("ft-extract", ["extract", "--model", m, "--repeat", str(r)], got, ai=True))
-    out.append(Task("synthesis", ["synthesise-all"], done("synthesis"), ai=True, again=3600))
+    out.append(Task("synthesis", ["synthesise-all"], done("synthesis"), ai=True))
 
     starts = [parse_iso(x.get("created")) for x in searches if not x.get("rerun") and x.get("n_ids")]
     due_at = (min(t for t in starts if t) + RERUN_DAYS * 86400) if any(starts) else None
@@ -184,7 +172,7 @@ def _succeeded(led):
     return any(r["status"] == "succeeded" for r in led["runs"])
 
 
-def _start(store, runner, t, why, by="automatic"):
+def _start(store, runner, t, why, by):
     led = ledger(store, t.key)
     led.update({"item": t.item, "argv": t.argv, "title": t.title})
     if t.inline:
@@ -223,86 +211,51 @@ def refresh(store, runner):
     return leds
 
 
-def _take_lock(store):
-    cur = store.get_json("study/auto/lock.json")
-    if cur and now_ts() - cur.get("t", 0) < 90:
-        return None
-    token = uuid.uuid4().hex
-    store.put_json("study/auto/lock.json", {"token": token, "t": now_ts()})
-    time.sleep(float(os.environ.get("AUTO_LOCK_WAIT", "1.0")))
-    cur = store.get_json("study/auto/lock.json")
-    return token if cur and cur.get("token") == token else None
-
-
-# ---------------------------------------------------------------- the tick
-def tick(store, runner):
-    token = _take_lock(store)
-    if not token:
-        return {"skipped": "another check is running"}
-    try:
-        leds = refresh(store, runner)
-        led_of = lambda key: leds.get(_tkey(key)) or {"key": key, "runs": [], "fails": 0}
-        p = study.plan(store, PIPE_USER)
-        st = {x["id"]: x for x in p["steps"]}
-        cap = p["settings"].get("cost_cap_usd")
-        all_tasks = tasks(store, p)
-        running = sum(1 for t in all_tasks if t.argv and _in_flight(led_of(t.key)))
-        rows, started = [], []
-        for t in all_tasks:
-            led = led_of(t.key)
-            waits = [a for a in st[t.item]["after"] if st[a]["status"] != "done"]
-            last = led["runs"][-1] if led["runs"] else None
-            ended = parse_iso((last or {}).get("finished")) or 0
-            if t.done or (t.item == "deposit" and _succeeded(led)):
-                state, why = "done", ""
-            elif _in_flight(led):
-                state, why = "running", f"started {last['started'][:16].replace('T', ' ')} UTC"
-            elif waits:
-                state, why = "waiting", "waits for: " + "; ".join(st[a]["title"] for a in waits)
-            elif not t.ready:
-                state, why = "waiting", t.why
-            elif t.ai and not cap:
-                state, why = "waiting", "AI step: waits for the cost cap to be recorded"
-            elif last and last["status"] == "failed" and led.get("fails", 0) >= MAX_FAILS:
-                state, why = "failed", f"failed {led['fails']} times in a row; press Run now after fixing the cause"
-            elif last and last["status"] == "failed" and now_ts() - ended < RETRY_AFTER:
-                state, why = "failed", "failed; tries again " + iso(ended + RETRY_AFTER)[11:16] + " UTC"
-            elif last and last["status"] == "succeeded" and now_ts() - ended < t.again:
-                state, why = "waiting", "ran " + last["finished"][:16].replace("T", " ") + " UTC; result not complete yet, runs again " + iso(ended + t.again)[5:16].replace("T", " ") + " UTC"
-            elif not t.inline and running >= MAX_RUNNING:
-                state, why = "due", f"queued behind {running} running builds"
-            else:
-                led = _start(store, runner, t, "its dependencies are done")
-                leds[_tkey(t.key)] = led
-                if not t.inline:
-                    running += 1
-                state, why = ("running", "started now") if not t.inline else (led["runs"][-1]["status"], led["runs"][-1].get("error", ""))
-                started.append(t.key)
-            rows.append({"key": t.key, "item": t.item, "title": t.title, "ai": t.ai, "state": state, "why": why,
-                         "last": {k: last.get(k) for k in ("status", "started", "finished", "by", "log", "error")} if last else None})
-        out = {"checked": iso(), "started": started, "tasks": rows}
-        store.put_json("study/auto/state.json", out)
-        return out
-    finally:
-        cur = store.get_json("study/auto/lock.json")
-        if cur and cur.get("token") == token:
-            store.delete("study/auto/lock.json")
+def evaluate(store, runner):
+    """Every command of the plan with its state: done, running, ready, failed (and ready again) or waiting, and why."""
+    leds = refresh(store, runner)
+    led_of = lambda key: leds.get(_tkey(key)) or {"key": key, "runs": [], "fails": 0}
+    p = study.plan(store, PIPE_USER)
+    st = {x["id"]: x for x in p["steps"]}
+    cap = p["settings"].get("cost_cap_usd")
+    rows = []
+    for t in tasks(store, p):
+        led = led_of(t.key)
+        last = led["runs"][-1] if led["runs"] else None
+        waits = [a for a in st[t.item]["after"] if st[a]["status"] != "done"]
+        if t.done or (t.item == "deposit" and _succeeded(led)):
+            state, why = "done", ""
+        elif _in_flight(led):
+            state, why = "running", f"started {last['started'][:16].replace('T', ' ')} UTC by {last.get('by')}"
+        elif waits:
+            state, why = "waiting", "waits for: " + "; ".join(st[a]["title"] for a in waits)
+        elif not t.ready:
+            state, why = "waiting", t.why
+        elif t.ai and not cap:
+            state, why = "waiting", "AI step: waits for the cost cap to be recorded"
+        elif last and last["status"] == "failed":
+            state, why = "failed", "the last run failed; fix the cause, then run it again"
+        elif last and last["status"] == "succeeded":
+            state, why = "ready", "ran " + last["finished"][:16].replace("T", " ") + " UTC; its result is not complete yet, run it again"
+        else:
+            state, why = "ready", "what it waits for is done"
+        rows.append({"key": t.key, "item": t.item, "title": t.title, "ai": t.ai, "state": state, "why": why,
+                     "last": {k: last.get(k) for k in ("status", "started", "finished", "by", "log", "error")} if last else None})
+    return {"checked": iso(), "tasks": rows}
 
 
 def run_now(store, runner, user, key):
-    """A researcher starts one task now, whatever its waits (the pipeline still checks its own preconditions)."""
+    """A researcher runs one command. It must be ready (or have failed), and an AI step needs the cost cap."""
     study._need(user)
+    row = next((r for r in evaluate(store, runner)["tasks"] if r["key"] == key), None)
+    if row is None:
+        raise study.StudyError(404, "no such pipeline command")
+    if row["state"] not in ("ready", "failed"):
+        raise study.StudyError(409, {"running": "it is already running", "done": "its result is already there"}.get(row["state"], row["why"]))
     p = study.plan(store, PIPE_USER)
-    t = next((x for x in tasks(store, p) if x.key == key), None)
-    if t is None:
-        raise study.StudyError(404, "no such automatic task")
-    if _in_flight(ledger(store, key)):
-        raise study.StudyError(409, "this task is already running")
-    led = _start(store, runner, t, "Run now", by=user["email"])
-    led["fails"] = 0
-    store.put_json(_tkey(key), led)
-    return led
+    t = next(x for x in tasks(store, p) if x.key == key)
+    return _start(store, runner, t, "Run", by=user["email"])
 
 
-def state(store, user=None, **_):
-    return store.get_json("study/auto/state.json") or {"checked": None, "tasks": []}
+def state(store, runner, user=None, **_):
+    return evaluate(store, runner)

@@ -16,6 +16,19 @@ from urllib.parse import parse_qs, urlparse
 from . import app, mcp
 from .store import LocalStore
 
+
+class DevRunner:
+    """No CodeBuild locally: the Run button says so, and nothing is ever running."""
+
+    def start(self, item, argv):
+        raise app.HttpError(501, "running pipeline commands needs the AWS stack; locally: python -m pipeline " + " ".join(argv))
+
+    def status(self, ids):
+        return {}
+
+
+app.RUNNER = DevRunner()
+
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 DEV_USERS = {
     "liel@example.org": {"researcher": True},

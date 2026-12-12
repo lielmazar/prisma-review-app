@@ -2,15 +2,15 @@
 
 A lean web app for the LLM-guided PRISMA review of ML/AI in sustainable hydrocarbon fuels research (RSER paper):
 the work plan and its progress, the research protocol, blind screening by two researchers per record,
-reconciliation, agreement statistics and CSV export, study records, outcomes, and the pipeline that runs
-each scripted step by itself as soon as what it waits for is done.
+reconciliation, agreement statistics and CSV export, study records, outcomes, and a Run button for each pipeline
+step once what it waits for is done.
 
 ```
 Browser ──► CloudFront ──► S3 (web/: static HTML, JS, CSS)
    │
    └─ Bearer ID token ──► API Gateway (HTTP API, Cognito JWT authorizer) ──► Lambda (backend/) ──► S3 data bucket
 Sign-in: Cognito hosted UI, invited users only (group: researchers; AI rater accounts: ai-raters)
-EventBridge (every 5 min, and when a build ends) ──► Lambda: auto.tick ──► CodeBuild: python -m pipeline <step>
+Run button on a ready work item ──► Lambda (backend/auto.py) ──► CodeBuild: python -m pipeline <step>
 ```
 
 ## Blinding
@@ -146,13 +146,14 @@ and the paper sections it feeds. The page shows counts only, never anyone's deci
   another chat app through the researchers' MCP endpoint, `<ApiUrl>/mcp/research` (tools: get_protocol,
   list_protocol_versions, get_protocol_version, update_protocol, get_progress); it accepts researcher accounts only,
   and AI rater accounts cannot reach it.
-- **Automatic runs** (`backend/auto.py`): every five minutes, and as soon as a pipeline build ends, the API Lambda works out
-  which pipeline commands are due and starts each as a build of the `Pipeline` CodeBuild project (`python -m pipeline …`
-  on a copy of this repository, keys from Secrets Manager, Bedrock through IAM). A command is due when everything its work
-  item waits for is done and its own result is missing; AI commands also wait for the cost cap. At most three builds run
-  at once; a failure is retried after 30 minutes, three times, then waits for **Run now** on the item. Hash files,
-  exports and the deposit bundle are copied to `study/artifacts/<item>/` (Files, on the item). People's steps, the AI
-  raters' ratings, prompt development, the public commits and the Zenodo upload stay manual.
+- **Running the pipeline from the work plan** (`backend/auto.py`): nothing starts by itself. When the homepage loads, the API
+  works out which pipeline commands are ready to run: everything their work item waits for is done, their own result is
+  missing, they are not running, and for an AI command the cost cap is recorded. A ready item is marked **▶ ready to run**
+  and listed under Ready to run; a researcher presses **Run** and the command starts as a build of the `Pipeline` CodeBuild
+  project (`python -m pipeline …` on a copy of this repository, keys from Secrets Manager, Bedrock through IAM). The item
+  then shows it running, then done or failed with a link to its log. Hash files, exports and the deposit bundle are copied
+  to `study/artifacts/<item>/` (Files, on the item). People's steps, the AI raters' ratings, prompt development, the
+  public commits and the Zenodo upload are not offered as buttons.
 
 ### Design aid
 
@@ -191,8 +192,8 @@ python -m pytest
 `pipeline/` holds one command per Script or AI item of the work plan, run from the repository root in AWS CloudShell
 (or anywhere with AWS credentials for the stack). Standard library plus boto3; `pip install --user pypdf` lets the
 full-text step extract text from PDFs. Every command writes itself to the job log (`study/jobs/`), which the homepage
-reads, and paid model steps stop before passing the cost cap. The app starts these commands by itself (Automatic
-runs, above); run one by hand only to repeat or test it.
+reads, and paid model steps stop before passing the cost cap. In the app each one is a Run button on its work item
+(above); run one by hand here only to repeat or test it.
 
 ```bash
 python -m pipeline check                              # connectors: OpenAlex, Crossref, Semantic Scholar, every model
