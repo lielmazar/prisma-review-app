@@ -65,7 +65,17 @@ python scripts/load_queue.py <path>/review_app_data/queues/domain-reviews
 python scripts/load_ai_decisions.py <path>/review_app_data/queues/domain-reviews   # Claude as third rater
 ```
 
-`load_queue.py` refuses to replace a queue's records once anyone has decided on it.
+`load_queue.py` refuses to replace a queue's records once a human reviewer has decided on it (AI raters'
+decisions do not block it; reload them with `load_ai_decisions.py --force`). `--config` takes the queue
+definition from another file, such as `queues/domain-reviews/queue.json` in this repository.
+
+### Decision trees
+
+A queue can carry a `tree` (see `queues/domain-reviews/queue.json` and `backend/tree.py`): inclusion
+questions answered yes, no or unclear, then stage questions answered yes or no. The screening card walks
+the reviewer through it; the API checks that the saved decision and primary stage are what the path gives,
+and stores the path, so agreement can be measured question by question. A reviewer can still decide
+without the tree for a record it does not fit. AI raters' drafts can carry a `path` too.
 
 Each queue can have a screening guide, the cards behind the **?** icon (inclusion and exclusion rules,
 value-chain stage definitions, keys). Guides live in `guides/<queue>/guide.json` and can be replaced
@@ -88,13 +98,18 @@ python -m pytest
 - **Guide**: the **?** icon in the header (or the `?` key) opens the queue's screening guide; the small **?**
   icons next to the decision buttons and the stage list open the matching card, and each stage button's
   tooltip shows its definition.
-- **Screen**: `i` / `e` / `u` choose include, exclude or unsure; `1`–`9` toggle stages; Enter saves and
-  moves to your next undecided record; ← goes back. Ctrl+Enter saves from the note box.
-- **Reconcile** (admins): disagreements first; "Finalise full agreements" closes records where all reviewers
-  chose the same decision and stages.
+- **Screen**: `y` / `n` / `u` answer the current question of the decision tree (Yes, No, Unclear);
+  Backspace undoes the last answer and **change** reopens the tree from any question. The tree sets the
+  decision and primary stage; `1`–`7` then tag other stages covered. Enter saves and moves to your next
+  undecided record; ← goes back; Ctrl+Enter saves from the note box. **Decide without the tree** switches
+  to `i` / `e` / `u` and a primary-stage menu.
+- **Reconcile** (admins): disagreements first, with each rater's tree path; "Finalise full agreements" closes
+  records where all human reviewers chose the same decision, primary stage and other stages.
 - **Agreement** (admins): Cohen's κ for every pair of raters, Claude included (approximate 95% CI), percent
-  agreement with Wilson interval, and Fleiss' κ for the human reviewers and for all raters.
-- **Export CSV** (admins): every record with each rater's decision (Claude included) and the final decision.
+  agreement with Wilson interval, Fleiss' κ for the human reviewers and for all raters, and κ per tree
+  question and for the primary stage.
+- **Export CSV** (admins): every record with each rater's decision, stages and tree path (Claude included)
+  and the final decision.
 
 ## Next: engine runs on Spot
 

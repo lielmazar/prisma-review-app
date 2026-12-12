@@ -15,10 +15,11 @@ import time
 from collections import defaultdict
 
 try:
-    from . import stats
+    from . import stats, tree as dtree
     from .store import from_env
 except ImportError:  # Lambda: files sit at the package root
     import stats
+    import tree as dtree
     from store import from_env
 
 RID = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
@@ -82,19 +83,37 @@ def blind(rec):
 
 
 def validate_decision(cfg, body):
+    """Check a decision against the queue's options and fields, and against its decision tree
+    when the rater answered it: the tree's outcome must match the decision and primary stage."""
     dec = body.get("decision")
     if dec not in [o["value"] for o in cfg["options"]]:
         raise HttpError(400, "decision must be one of the queue's options")
     fields = {}
     for name, spec in cfg.get("fields", {}).items():
-        val = body.get("fields", {}).get(name)
+        val = (body.get("fields") or {}).get(name)
         if spec["type"] == "multi":
             val = [v for v in (val or []) if v in spec["options"]]
             if spec.get("required_when") == dec and not val:
                 raise HttpError(400, f"{spec['label']} is required for '{dec}'")
+        elif spec["type"] == "single":
+            val = val if val in spec["options"] else None
+            if spec.get("required_when") == dec and not val:
+                raise HttpError(400, f"{spec['label']} is required for '{dec}'")
         fields[name] = val
+    path = None
+    if body.get("path") and cfg.get("tree"):
+        try:
+            res = dtree.evaluate(cfg["tree"], body["path"])
+        except dtree.TreeError as e:
+            raise HttpError(400, str(e))
+        if res["decision"] != dec:
+            raise HttpError(400, f"the decision tree gives '{res['decision']}', not '{dec}'")
+        pf = cfg.get("tree_field", "primary")
+        if res["primary"] and fields.get(pf) != res["primary"]:
+            raise HttpError(400, f"the decision tree gives primary stage {res['primary']}")
+        path = res["path"]
     note = str(body.get("note") or "")[:2000]
-    return dec, fields, note
+    return dec, fields, note, path
 
 
 # ---------- endpoints ----------
@@ -154,8 +173,8 @@ def put_decision(store, user, q, rid, body, **_):
         raise HttpError(404, "no such record")
     if store.get_json(f"queues/{q}/final/{rid}.json") is not None:
         raise HttpError(409, "this record is already reconciled")
-    dec, fields, note = validate_decision(cfg, body)
-    obj = {"decision": dec, "fields": fields, "note": note, "reviewer": user["email"],
+    dec, fields, note, path = validate_decision(cfg, body)
+    obj = {"decision": dec, "fields": fields, "note": note, "path": path, "reviewer": user["email"],
            "sub": user["sub"], "ts": now()}
     store.put_json(f"queues/{q}/decisions/{user['sub']}/{rid}.json", obj)
     store.put_json(f"audit/{q}/{obj['ts']}-{user['sub']}-{rid}.json", {"event": "decision", "record": rid, **obj})
@@ -180,7 +199,7 @@ def reconcile(store, user, q, query, **_):
             continue  # not complete, or the admin has not screened it yet: keep blind
         hd = humans(d)
         labels = {v["decision"] for v in hd.values()}
-        stages = {json.dumps(sorted(sum((v["fields"].get(f) or [] for f in v["fields"]), []))) for v in hd.values()}
+        stages = {json.dumps(v.get("fields") or {}, sort_keys=True) for v in hd.values()}
         agree = len(labels) == 1
         status = "final" if r["id"] in finals else ("agree" if agree else "disagree")
         if want == "disagree" and status != "disagree":
@@ -203,7 +222,7 @@ def put_final(store, user, q, rid, body, **_):
     d = all_decisions(store, q).get(rid, {})
     if len(humans(d)) < cfg.get("reviewers_required", 2):
         raise HttpError(409, "not all human reviewers have decided this record")
-    dec, fields, note = validate_decision(cfg, body)
+    dec, fields, note, _ = validate_decision(cfg, body)
     obj = {"decision": dec, "fields": fields, "note": note, "by": user["email"], "ts": now(),
            "basis": {v["reviewer"]: v["decision"] for v in d.values()}}
     store.put_json(f"queues/{q}/final/{rid}.json", obj)
@@ -231,6 +250,26 @@ def queue_stats(store, user, q, **_):
             if res:
                 pairs.append({"a": reviewers[a], "b": reviewers[b],
                               "involves_ai": a.startswith(AI_PREFIX) or b.startswith(AI_PREFIX), **res})
+    tree = cfg.get("tree") or {}
+    nodes = [n["id"] for n in tree.get("inclusion", []) + tree.get("stage", [])]
+    pf = cfg.get("tree_field", "primary")
+    by_question = []
+    for i in range(len(subs)):
+        for j in range(i + 1, len(subs)):
+            a, b = subs[i], subs[j]
+            both = [rid for rid in ids if a in decs.get(rid, {}) and b in decs.get(rid, {})]
+            for nid in nodes:
+                pairs_ = [((decs[r][a].get("path") or {}).get(nid), (decs[r][b].get("path") or {}).get(nid)) for r in both]
+                pairs_ = [(x, y) for x, y in pairs_ if x and y]
+                res = stats.cohen([x for x, _ in pairs_], [y for _, y in pairs_])
+                if res:
+                    by_question.append({"question": nid, "a": reviewers[a], "b": reviewers[b], **res})
+            prim = [((decs[r][a].get("fields") or {}).get(pf), (decs[r][b].get("fields") or {}).get(pf)) for r in both]
+            prim = [(x, y) for x, y in prim if x and y]
+            res = stats.cohen([x for x, _ in prim], [y for _, y in prim])
+            if res:
+                by_question.append({"question": "primary stage", "a": reviewers[a], "b": reviewers[b], **res})
+
     def fleiss_over(group):
         full = [rid for rid in ids if group and all(s in decs.get(rid, {}) for s in group)]
         return stats.fleiss([[decs[r][s]["decision"] for s in group] for r in full]) if len(group) >= 2 else None
@@ -240,8 +279,18 @@ def queue_stats(store, user, q, **_):
         fin[v["decision"]] = fin.get(v["decision"], 0) + 1
     return {"records": len(ids), "decisions_per_reviewer": per, "pairwise_cohen": pairs,
             "fleiss_humans": fleiss_over(human_subs), "fleiss_all_raters": fleiss_over(subs),
-            "ai_raters": [reviewers[s] for s in subs if s.startswith(AI_PREFIX)], "final_counts": fin,
+            "ai_raters": [reviewers[s] for s in subs if s.startswith(AI_PREFIX)], "by_question": by_question,
+            "questions": {n["id"]: n["q"] for n in tree.get("inclusion", []) + tree.get("stage", [])},
+            "final_counts": fin,
             "finalised": len(finals)}
+
+
+def fmt(v):
+    return ";".join(v) if isinstance(v, list) else (v or "")
+
+
+def fmt_path(p):
+    return " ".join(f"{k}={v}" for k, v in (p or {}).items())
 
 
 def export_csv(store, user, q, **_):
@@ -254,7 +303,7 @@ def export_csv(store, user, q, **_):
     w = csv.writer(buf)
     head = ["id", "title", "doi", "year"]
     for rv in reviewers:
-        head += [f"{rv}:decision"] + [f"{rv}:{f}" for f in fnames] + [f"{rv}:note"]
+        head += [f"{rv}:decision"] + [f"{rv}:{f}" for f in fnames] + [f"{rv}:path", f"{rv}:note"]
     head += ["final_decision"] + [f"final_{f}" for f in fnames] + ["final_note", "final_by"]
     w.writerow(head)
     for r in recs:
@@ -262,9 +311,9 @@ def export_csv(store, user, q, **_):
         by_rev = {v["reviewer"]: v for v in decs.get(r["id"], {}).values()}
         for rv in reviewers:
             v = by_rev.get(rv) or {}
-            row += [v.get("decision", "")] + [";".join(v.get("fields", {}).get(f) or []) for f in fnames] + [v.get("note", "")]
+            row += [v.get("decision", "")] + [fmt(v.get("fields", {}).get(f)) for f in fnames] + [fmt_path(v.get("path")), v.get("note", "")]
         fv = finals.get(r["id"]) or {}
-        row += [fv.get("decision", "")] + [";".join(fv.get("fields", {}).get(f) or []) for f in fnames] + [fv.get("note", ""), fv.get("by", "")]
+        row += [fv.get("decision", "")] + [fmt(fv.get("fields", {}).get(f)) for f in fnames] + [fv.get("note", ""), fv.get("by", "")]
         w.writerow(row)
     return buf.getvalue()
 

@@ -16,6 +16,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from backend import tree as dtree  # noqa: E402
 from backend.store import LocalStore, S3Store  # noqa: E402
 from load_queue import bucket_from_stack  # noqa: E402
 
@@ -51,7 +52,17 @@ def main():
             skipped += 1
             continue
         stages = [s for s in (dr.get("stage") or "").split(";") if s in allowed]
-        obj = {"decision": dr["decision"], "fields": {a.field: stages}, "note": dr.get("note", ""),
+        fields = {a.field: stages}
+        if "primary" in cfg.get("fields", {}):
+            fields["primary"] = dr.get("primary") if dr.get("primary") in cfg["fields"]["primary"]["options"] else None
+        path = dr.get("path")
+        if path and cfg.get("tree"):
+            res = dtree.evaluate(cfg["tree"], path)  # raises if the draft's path is not a valid route
+            if res["decision"] != dr["decision"] or res["primary"] != fields.get("primary"):
+                sys.exit(f"{r['id']}: draft path gives {res['decision']}/{res['primary']}, draft says "
+                         f"{dr['decision']}/{fields.get('primary')}")
+            path = res["path"]
+        obj = {"decision": dr["decision"], "fields": fields, "note": dr.get("note", ""), "path": path,
                "reviewer": a.label, "sub": sub, "ai": True, "source": dr.get("source", ""), "ts": ts}
         store.put_json(f"queues/{qid}/decisions/{sub}/{r['id']}.json", obj)
         store.put_json(f"audit/{qid}/{ts}-{sub}-{r['id']}.json", {"event": "ai_decision", "record": r["id"], **obj})

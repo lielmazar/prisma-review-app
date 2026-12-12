@@ -1,0 +1,82 @@
+{
+  "title": "Domain reviews: confirm scope (round 1)",
+  "description": "255 reviews (194 drafted in scope, 61 borderline), in random order. Answer the decision tree for each: inclusion first, then the primary value-chain stage; tag any other stage the review covers in depth.",
+  "options": [
+    {"value": "include", "label": "Include", "key": "i"},
+    {"value": "exclude", "label": "Exclude", "key": "e"},
+    {"value": "unsure", "label": "Unsure", "key": "u"}
+  ],
+  "fields": {
+    "primary": {
+      "type": "single",
+      "label": "Primary stage",
+      "help": "set by the stage tree",
+      "options": ["BROAD", "USE", "PROP", "SYS", "CHEM", "BIO", "THERMO"],
+      "labels": {
+        "BROAD": "Whole chain or bibliometric",
+        "USE": "Engines, combustion, emissions",
+        "PROP": "Fuel properties and design",
+        "SYS": "Supply chain, LCA, techno-economics",
+        "CHEM": "Chemical (esters and ethers)",
+        "BIO": "Biochemical",
+        "THERMO": "Thermochemical"
+      },
+      "required_when": "include"
+    },
+    "stage": {
+      "type": "multi",
+      "label": "Other stages covered",
+      "help": "stages besides the primary that the review covers in depth",
+      "options": ["BROAD", "USE", "PROP", "SYS", "CHEM", "BIO", "THERMO"],
+      "labels": {
+        "BROAD": "Whole chain or bibliometric",
+        "USE": "Engines, combustion, emissions",
+        "PROP": "Fuel properties and design",
+        "SYS": "Supply chain, LCA, techno-economics",
+        "CHEM": "Chemical (esters and ethers)",
+        "BIO": "Biochemical",
+        "THERMO": "Thermochemical"
+      }
+    }
+  },
+  "tree_field": "primary",
+  "tree": {
+    "inclusion": [
+      {"id": "I1", "q": "Is it a review?",
+       "help": "Narrative, critical, systematic, scoping or mini review; meta-analysis; bibliometric study; book chapter reviewing a literature. Not: primary study, thesis, editorial, slides, erratum.",
+       "no": {"decision": "exclude", "reason": "not a review"}},
+      {"id": "I2", "q": "Is ML/AI central to the review?",
+       "help": "A large part covers data-driven ML/AI models. Not: one short section, a future-directions mention, RSM or mechanistic models alone.",
+       "no": {"decision": "exclude", "reason": "ML/AI not central"}},
+      {"id": "I3", "q": "Is the end product an in-scope fuel, or its use in engines?",
+       "help": "Liquid or gaseous fuel from biomass, wastes (plastics included) or CO2 with low-carbon hydrogen, or these fuels in engines and combustion. Not: hydrogen, power or heat, solid fuels, chemicals or materials only, food or pharma. D11: a general engine or combustion review counts only if its abstract names sustainable fuels.",
+       "no": {"decision": "exclude", "reason": "fuel out of scope"}},
+      {"id": "I4", "q": "Is it mainly about producing bio-alcohols, biogas or biomethane?",
+       "help": "D3: production by fermentation or anaerobic digestion is excluded. Answer no when these appear only as blends with hydrocarbon fuels, or only alongside in-scope fuels.",
+       "yes": {"decision": "exclude", "reason": "D3: bio-alcohol, biogas or biomethane production"}}
+    ],
+    "stage": [
+      {"id": "S1", "q": "Does it span three or more stages with no main one, or map the field bibliometrically?",
+       "help": "Whole value chain or broad overview of biofuels; bibliometric or scientometric maps.",
+       "yes": "BROAD"},
+      {"id": "S2", "q": "Is its main subject the fuel in use: engines, combustion, emissions?",
+       "help": "Engine performance and emissions with sustainable fuels or blends, combustion modelling and kinetics, sprays, ignition.",
+       "yes": "USE"},
+      {"id": "S3", "q": "Is its main subject fuel properties, composition or design?",
+       "help": "Property prediction (cetane, viscosity, density, heating value, cold flow, stability), quality control, blend formulation, inverse fuel design.",
+       "yes": "PROP"},
+      {"id": "S4", "q": "Is its main subject system-level, or feedstock not tied to one route?",
+       "help": "Supply chain, logistics, siting, LCA, techno-economics, policy and market; crop yield, biomass availability and mapping, or microalgae cultivation when the review does not commit to one fuel route.",
+       "yes": "SYS"},
+      {"id": "S5", "q": "Is the final fuel an ester or ether made by mild chemistry or enzymes?",
+       "help": "Decide by the step that makes the final fuel. Transesterification or esterification to FAME or FAEE (any catalyst, lipase included), etherification (ETBE), levulinates, dimethylfuran. Feedstock grown for this route (oil crops, algal or yeast lipids for biodiesel) belongs here.",
+       "yes": "CHEM"},
+      {"id": "S6", "q": "Is the final fuel made by living organisms?",
+       "help": "Fermentation and microbial routes where the organism makes the fuel itself (within D3 for alcohols and biogas), microbial hydrocarbons; biorefineries built around these. No means thermochemical: pyrolysis, gasification, hydrothermal liquefaction, hydrotreating to HVO/HEFA, Fischer–Tropsch, alcohol-to-jet, CO2 hydrogenation, e-fuels.",
+       "yes": "BIO", "no": "THERMO"}
+    ]
+  },
+  "reviewers_required": 2,
+  "created": "2026-12-12",
+  "revised": "2026-12-12: decision tree and seven-stage scheme (stages by the step that makes the final fuel)"
+}

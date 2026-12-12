@@ -194,10 +194,29 @@ async function viewQueues() {
 }
 
 /* ---------------- screening ---------------- */
+function walkTree(tree, path) {
+  // mirrors backend/tree.py: returns answered steps, the next question, or the result
+  const answered = [];
+  for (const n of tree.inclusion) {
+    const a = path[n.id];
+    if (!a) return { answered, current: n, phase: "inclusion" };
+    answered.push({ node: n, ans: a });
+    if (a === "unclear") return { answered, result: { decision: "unsure", reason: `unclear at ${n.id}` } };
+    if (n[a]) return { answered, result: { decision: n[a].decision, reason: n[a].reason || "" } };
+  }
+  for (const n of tree.stage) {
+    const a = path[n.id];
+    if (!a) return { answered, current: n, phase: "stage" };
+    answered.push({ node: n, ans: a });
+    if (n[a]) return { answered, result: { decision: "include", primary: n[a] } };
+  }
+  return { answered };
+}
+const ANS_LABEL = { yes: "Yes", no: "No", unclear: "Unclear" };
+
 async function viewScreen(q, rid) {
   const cfg = await api("GET", `/api/queues/${q}`);
   setGuide(cfg.guide);
-  const defs = (cfg.guide && cfg.guide.field_definitions) || {};
   let rec, mine = null, locked = false;
   if (rid) ({ record: rec, mine, locked } = await api("GET", `/api/queues/${q}/records/${rid}`));
   else {
@@ -209,12 +228,19 @@ async function viewScreen(q, rid) {
       return;
     }
   }
-  const state = { decision: mine?.decision || null, fields: JSON.parse(JSON.stringify(mine?.fields || {})), note: mine?.note || "" };
+  const tree = cfg.tree;
+  const pf = cfg.tree_field || "primary";
+  const fieldsCfg = cfg.fields || {};
+  const multiName = Object.keys(fieldsCfg).find((k) => fieldsCfg[k].type === "multi");
+  const multi = multiName && fieldsCfg[multiName];
+  const prim = fieldsCfg[pf];
+  const labelOf = (code) => (prim && prim.labels && prim.labels[code]) || (multi && multi.labels && multi.labels[code]) || code;
+  const defs = (cfg.guide && cfg.guide.field_definitions) || {};
+  const st = {
+    path: { ...(mine?.path || {}) }, manual: !!(mine && !mine.path) || !tree,
+    decision: mine?.decision || null, fields: JSON.parse(JSON.stringify(mine?.fields || {})), note: mine?.note || "",
+  };
   const idx = cfg.order.indexOf(rec.id);
-  const fieldsHtml = Object.entries(cfg.fields || {}).map(([name, spec]) => `
-    <div class="muted" style="font-size:.9rem">${esc(spec.label)}${spec.help ? ` — ${esc(spec.help)}` : ""}${cfg.guide ? qmark("stage-definitions", "Stage definitions") : ""}</div>
-    <div class="chips" data-field="${esc(name)}">${spec.options.map((o, i) =>
-      `<button class="chip" data-o="${esc(o)}" title="${esc(o + ((defs[name] || {})[o] ? ": " + defs[name][o] : ""))}">${esc((spec.labels || {})[o] || o)}<kbd>${i + 1}</kbd></button>`).join("")}</div>`).join("");
   const link = rec.doi ? `https://doi.org/${rec.doi}` : rec.url;
   $("#view").innerHTML = `
     <div class="meta">${esc(cfg.title)} · record ${idx + 1} of ${cfg.total} · you have decided ${cfg.mine_done}
@@ -225,60 +251,130 @@ async function viewScreen(q, rid) {
         ${link ? ` · <a href="${esc(link)}" target="_blank" rel="noopener">${esc(rec.doi || "link")}</a>` : ""}</div>
       <div class="abstract">${rec.abstract ? esc(rec.abstract) : `<span class="muted">No abstract available — decide on title, or open the link.</span>`}</div>
     </div>
-    <div class="card">
-      <div class="actions">${cfg.options.map((o) =>
-        `<button class="dec" data-v="${esc(o.value)}">${esc(o.label)}<kbd>${esc(o.key)}</kbd></button>`).join("")}
-        ${cfg.guide ? qmark("include", "Inclusion and exclusion rules") : ""}</div>
-      ${fieldsHtml}
-      <textarea id="note" placeholder="Note (optional)">${esc(state.note)}</textarea>
-      <div class="nav2">
-        <button id="prev">← Previous</button>
-        <span class="muted" style="font-size:.85rem">Enter saves and moves on</span>
-        <button id="save" class="primary">Save &amp; next →</button>
-      </div>
-    </div>`;
-  const paint = () => {
-    document.querySelectorAll("button.dec").forEach((b) => b.classList.toggle("sel", b.dataset.v === state.decision));
-    document.querySelectorAll(".chips").forEach((c) => c.querySelectorAll(".chip").forEach((b) =>
-      b.classList.toggle("sel", (state.fields[c.dataset.field] || []).includes(b.dataset.o))));
-  };
-  const toggle = (field, o) => {
-    const cur = new Set(state.fields[field] || []); cur.has(o) ? cur.delete(o) : cur.add(o);
-    state.fields[field] = [...cur]; paint();
-  };
-  document.querySelectorAll("button.dec").forEach((b) => b.onclick = () => { state.decision = b.dataset.v; paint(); });
-  document.querySelectorAll(".chips").forEach((c) => c.querySelectorAll(".chip").forEach((b) => b.onclick = () => toggle(c.dataset.field, b.dataset.o)));
+    <div class="card" id="decide"></div>`;
   const go = (r) => { location.hash = `#/q/${q}/screen/${encodeURIComponent(r)}`; };
-  const save = async () => {
+  const chipsHtml = (exclude) => multi ? `
+      <div class="muted" style="font-size:.9rem;margin-top:.8rem">${esc(multi.label)}${multi.help ? ` — ${esc(multi.help)}` : ""}${cfg.guide ? qmark("stage-definitions", "Stage definitions") : ""}</div>
+      <div class="chips" data-field="${esc(multiName)}">${multi.options.map((o, i) => `<button class="chip" data-o="${esc(o)}" ${o === exclude ? "disabled" : ""}
+        title="${esc(o + ((defs[multiName] || {})[o] ? ": " + defs[multiName][o] : ""))}">${esc(labelOf(o))}<kbd>${i + 1}</kbd></button>`).join("")}</div>` : "";
+  const noteHtml = () => `<textarea id="note" placeholder="Note (optional)">${esc(st.note)}</textarea>
+      <div class="nav2"><button id="prev">← Previous</button>
+        <span class="muted" style="font-size:.85rem">${st.manual ? "i / e / u decide" : "y / n / u answer · Backspace undo"} · Enter saves</span>
+        <button id="save" class="primary">Save &amp; next →</button></div>`;
+
+  function render() {
+    const box = $("#decide");
+    if (st.note !== undefined && $("#note")) st.note = $("#note").value;
+    if (st.manual) {
+      box.innerHTML = `
+        <div class="qrow"><div class="muted" style="font-size:.9rem">Deciding without the tree</div>
+          ${tree ? `<button id="towizard" class="linkish">Use the decision tree</button>` : ""}</div>
+        <div class="actions">${cfg.options.map((o) => `<button class="dec" data-v="${esc(o.value)}">${esc(o.label)}<kbd>${esc(o.key)}</kbd></button>`).join("")}
+          ${cfg.guide ? qmark("include", "Inclusion and exclusion rules") : ""}</div>
+        ${prim ? `<label class="muted" style="font-size:.9rem">${esc(prim.label)}</label>
+          <select id="primsel"><option value="">—</option>${prim.options.map((o) => `<option value="${esc(o)}">${esc(labelOf(o))}</option>`).join("")}</select>` : ""}
+        ${chipsHtml(st.fields[pf])}${noteHtml()}`;
+      if ($("#primsel")) { $("#primsel").value = st.fields[pf] || ""; $("#primsel").onchange = (e) => { st.fields[pf] = e.target.value || null; render(); }; }
+      box.querySelectorAll("button.dec").forEach((b) => b.onclick = () => { st.decision = b.dataset.v; render(); });
+      if ($("#towizard")) $("#towizard").onclick = () => { st.manual = false; render(); };
+    } else {
+      const w = walkTree(tree, st.path);
+      const res = w.result;
+      if (res) {
+        st.decision = res.decision;
+        if (res.decision === "include") st.fields[pf] = res.primary; else st.fields[pf] = null;
+      } else st.decision = null;
+      if (multiName) st.fields[multiName] = (st.fields[multiName] || []).filter((s) => s !== st.fields[pf]);
+      const steps = w.answered.map(({ node, ans }) => `<div class="step"><span class="qid">${esc(node.id)}</span>
+          <span class="q">${esc(node.q)}</span><span class="ans ${ans}">${ANS_LABEL[ans]}</span>
+          ${locked ? "" : `<button class="linkish" data-edit="${esc(node.id)}">change</button>`}</div>`).join("");
+      const cur = w.current ? `<div class="ask"><div class="qhead"><span class="qid">${esc(w.current.id)}</span>
+          <span class="th">${esc(w.current.q)}</span></div>
+          ${w.current.help ? `<div class="help">${esc(w.current.help)}</div>` : ""}
+          <div class="actions"><button class="ansb" data-a="yes">Yes<kbd>y</kbd></button><button class="ansb" data-a="no">No<kbd>n</kbd></button>
+          ${w.phase === "inclusion" ? `<button class="ansb" data-a="unclear">Unclear<kbd>u</kbd></button>` : ""}
+          ${cfg.guide ? qmark(w.phase === "inclusion" ? "include" : "tree", w.phase === "inclusion" ? "Inclusion rules" : "Stage tree") : ""}</div></div>` : "";
+      const out = res ? `<div class="result ${res.decision}"><b>${esc(cfg.options.find((o) => o.value === res.decision)?.label || res.decision)}</b>
+          ${res.decision === "include" ? ` · primary stage: <b>${esc(labelOf(res.primary))}</b>` : res.reason ? ` · ${esc(res.reason)}` : ""}</div>` : "";
+      box.innerHTML = `
+        <div class="qrow"><div class="muted" style="font-size:.9rem">Decision tree</div>
+          <button id="tomanual" class="linkish">Decide without the tree</button></div>
+        <div class="steps">${steps}</div>${cur}${out}
+        ${res && res.decision === "include" ? chipsHtml(st.fields[pf]) : ""}
+        ${res ? noteHtml() : `<div class="nav2"><button id="prev">← Previous</button>
+          <span class="muted" style="font-size:.85rem">y / n / u answer · Backspace undo</span><span></span></div>`}`;
+      box.querySelectorAll("button.ansb").forEach((b) => b.onclick = () => answer(b.dataset.a));
+      box.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => editFrom(b.dataset.edit));
+      $("#tomanual").onclick = () => { st.manual = true; st.path = {}; render(); };
+    }
+    box.querySelectorAll("button.dec").forEach((b) => b.classList.toggle("sel", b.dataset.v === st.decision));
+    box.querySelectorAll(".chips").forEach((c) => c.querySelectorAll(".chip").forEach((b) => {
+      b.classList.toggle("sel", (st.fields[c.dataset.field] || []).includes(b.dataset.o));
+      b.onclick = () => toggle(c.dataset.field, b.dataset.o);
+    }));
+    if ($("#save")) $("#save").onclick = save;
+    if ($("#prev")) $("#prev").onclick = () => idx > 0 && go(cfg.order[idx - 1]);
+    wireQmarks();
+  }
+  const order = () => [...tree.inclusion, ...tree.stage].map((n) => n.id);
+  function answer(a) {
+    const w = walkTree(tree, st.path);
+    if (!w.current || locked) return;
+    if (a === "unclear" && w.phase !== "inclusion") return;
+    st.path[w.current.id] = a;
+    render();
+  }
+  function editFrom(id) {
+    const ids = order(); const i = ids.indexOf(id);
+    ids.slice(i).forEach((k) => delete st.path[k]);
+    render();
+  }
+  function undo() {
+    const w = walkTree(tree, st.path);
+    const last = w.answered[w.answered.length - 1];
+    if (last) editFrom(last.node.id);
+  }
+  function toggle(field, o) {
+    if (o === st.fields[pf]) return;
+    const cur = new Set(st.fields[field] || []); cur.has(o) ? cur.delete(o) : cur.add(o);
+    st.fields[field] = [...cur]; render();
+  }
+  async function save() {
     if (locked) return go(cfg.order[(idx + 1) % cfg.total]);
-    if (!state.decision) return toast("Choose a decision first");
-    state.note = $("#note").value;
+    if (!st.decision) return toast(st.manual ? "Choose a decision first" : "Answer the tree first");
+    if ($("#note")) st.note = $("#note").value;
+    const body = { decision: st.decision, fields: st.fields, note: st.note };
+    if (!st.manual) body.path = st.path;
     try {
-      await api("PUT", `/api/queues/${q}/records/${encodeURIComponent(rec.id)}/decision`, state);
+      await api("PUT", `/api/queues/${q}/records/${encodeURIComponent(rec.id)}/decision`, body);
       toast("Saved");
       const nxt = (await api("GET", `/api/queues/${q}/next?after=${encodeURIComponent(rec.id)}`)).record;
       location.hash = nxt ? `#/q/${q}/screen/${encodeURIComponent(nxt.id)}` : `#/q/${q}/screen`;
     } catch (e) { toast(e.message); }
-  };
-  $("#save").onclick = save;
-  $("#prev").onclick = () => idx > 0 && go(cfg.order[idx - 1]);
-  const firstField = Object.keys(cfg.fields || {})[0];
+  }
   document.onkeydown = (e) => {
     if (!$("#help").hidden) return;
     if (e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) {
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) save();
       return;
     }
-    const opt = cfg.options.find((o) => o.key === e.key.toLowerCase());
-    if (opt) { state.decision = opt.value; paint(); return; }
-    if (firstField && /^[1-9]$/.test(e.key)) {
-      const o = cfg.fields[firstField].options[Number(e.key) - 1]; if (o) toggle(firstField, o); return;
+    const k = e.key.toLowerCase();
+    if (st.manual) {
+      const opt = cfg.options.find((o) => o.key === k);
+      if (opt) { st.decision = opt.value; render(); return; }
+    } else {
+      if (k === "y") return answer("yes");
+      if (k === "n") return answer("no");
+      if (k === "u") return answer("unclear");
+      if (e.key === "Backspace") { e.preventDefault(); return undo(); }
+    }
+    if (multi && /^[1-9]$/.test(e.key) && (st.manual || st.decision === "include")) {
+      const o = multi.options[Number(e.key) - 1]; if (o) toggle(multiName, o); return;
     }
     if (e.key === "Enter") { e.preventDefault(); save(); }
     if (e.key === "ArrowLeft" && idx > 0) go(cfg.order[idx - 1]);
   };
-  paint();
-  wireQmarks();
+  render();
   history.replaceState(null, "", `#/q/${q}/screen/${encodeURIComponent(rec.id)}`);
 }
 
@@ -287,8 +383,16 @@ async function viewReconcile(q) {
   const filter = store.get("recFilter") || "disagree";
   const [cfg, data] = await Promise.all([api("GET", `/api/queues/${q}`), api("GET", `/api/queues/${q}/reconcile?filter=${filter}`)]);
   setGuide(cfg.guide);
-  const fname = Object.keys(cfg.fields || {})[0];
-  const fv = (d) => (fname && d?.fields?.[fname]?.length ? ` <span class="muted">${esc(d.fields[fname].join(", "))}</span>` : "");
+  const F = cfg.fields || {};
+  const fname = Object.keys(F).find((k) => F[k].type === "multi");
+  const pf = Object.keys(F).find((k) => F[k].type === "single");
+  const lab = (code) => (F[pf]?.labels || F[fname]?.labels || {})[code] || code;
+  const fv = (d) => {
+    const p = pf && d?.fields?.[pf] ? ` <b>${esc(d.fields[pf])}</b>` : "";
+    const m = fname && d?.fields?.[fname]?.length ? ` <span class="muted">+ ${esc(d.fields[fname].join(", "))}</span>` : "";
+    return p + m;
+  };
+  const pathStr = (d) => d?.path ? `<span class="path">${Object.entries(d.path).map(([k, v]) => `${esc(k)}&nbsp;${esc(v[0].toUpperCase())}`).join(" · ")}</span>` : `<span class="muted">no tree</span>`;
   const agreeIdentical = data.items.filter((i) => i.status === "agree" && !i.fields_differ);
   $("#view").innerHTML = `
     <h1>Reconcile — ${esc(cfg.title)}</h1>
@@ -300,19 +404,21 @@ async function viewReconcile(q) {
       ${agreeIdentical.length ? `<button id="bulk">Finalise ${agreeIdentical.length} full agreements</button>` : ""}</div>
     ${data.items.map((it, n) => `
       <div class="card" data-n="${n}">
-        <div class="qrow"><p class="title">${esc(it.record.title)}</p><span><span class="tag ${it.status}">${it.status}</span>${it.ai_disagrees ? ` <span class="tag unsure">AI differs</span>` : ""}</span></div>
+        <div class="qrow"><p class="title">${esc(it.record.title)}</p><span><span class="tag ${it.status}">${it.status}</span>${it.status === "agree" && it.fields_differ ? ` <span class="tag unsure">stages differ</span>` : ""}${it.ai_disagrees ? ` <span class="tag unsure">AI differs</span>` : ""}</span></div>
         <div class="meta">${[it.record.year, it.record.venue].filter(Boolean).map(esc).join(" · ")}
           ${it.record.doi ? ` · <a href="https://doi.org/${esc(it.record.doi)}" target="_blank" rel="noopener">${esc(it.record.doi)}</a>` : ""}</div>
         <details><summary class="muted">Abstract</summary><div class="abstract">${esc(it.record.abstract || "—")}</div></details>
-        <table style="margin:.6rem 0"><tr><th>Who</th><th>Decision</th><th>Note</th></tr>
-          ${it.decisions.map((d) => `<tr><td>${esc(d.reviewer)}${d.ai ? ` <span class="tag">AI rater</span>` : ""}</td><td><span class="tag ${esc(d.decision)}">${esc(d.decision)}</span>${fv(d)}</td><td>${esc(d.note)}</td></tr>`).join("")}
-          ${it.final ? `<tr><td><b>Final</b> (${esc(it.final.by)})</td><td><span class="tag ${esc(it.final.decision)}">${esc(it.final.decision)}</span>${fv(it.final)}</td><td>${esc(it.final.note)}</td></tr>` : ""}
+        <table style="margin:.6rem 0"><tr><th>Who</th><th>Decision</th><th>Tree path</th><th>Note</th></tr>
+          ${it.decisions.map((d) => `<tr><td>${esc(d.reviewer)}${d.ai ? ` <span class="tag">AI rater</span>` : ""}</td><td><span class="tag ${esc(d.decision)}">${esc(d.decision)}</span>${fv(d)}</td><td>${pathStr(d)}</td><td>${esc(d.note)}</td></tr>`).join("")}
+          ${it.final ? `<tr><td><b>Final</b> (${esc(it.final.by)})</td><td><span class="tag ${esc(it.final.decision)}">${esc(it.final.decision)}</span>${fv(it.final)}</td><td></td><td>${esc(it.final.note)}</td></tr>` : ""}
         </table>
         <div class="grid2">
           <div><select class="fdec">${cfg.options.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("")}</select></div>
           <div><input class="fnote" placeholder="Reason for the final decision"></div>
         </div>
-        ${fname ? `<div class="chips fchips">${cfg.fields[fname].options.map((o) => `<button class="chip" data-o="${esc(o)}">${esc((cfg.fields[fname].labels || {})[o] || o)}</button>`).join("")}</div>` : ""}
+        ${pf ? `<div style="margin-top:.5rem"><label class="muted" style="font-size:.9rem">${esc(F[pf].label)}</label>
+          <select class="fprim"><option value="">—</option>${F[pf].options.map((o) => `<option value="${esc(o)}">${esc(lab(o))}</option>`).join("")}</select></div>` : ""}
+        ${fname ? `<div class="muted" style="font-size:.9rem;margin-top:.5rem">${esc(F[fname].label)}</div><div class="chips fchips">${F[fname].options.map((o) => `<button class="chip" data-o="${esc(o)}">${esc(lab(o))}</button>`).join("")}</div>` : ""}
         <button class="primary fsave">Save final decision</button>
       </div>`).join("") || `<p class="muted">Nothing to show.</p>`}`;
   $("#flt").onchange = (e) => { store.set("recFilter", e.target.value); viewReconcile(q); };
@@ -322,8 +428,14 @@ async function viewReconcile(q) {
     const seed = it.final || hum[0] || it.decisions[0];
     card.querySelector(".fdec").value = seed.decision;
     card.querySelector(".fnote").value = it.final?.note || "";
+    if (pf) card.querySelector(".fprim").value = seed.fields?.[pf] || "";
     const chosen = new Set((fname && seed.fields?.[fname]) || []);
     if (!it.final && fname) hum.forEach((d) => (d.fields?.[fname] || []).forEach((s) => chosen.add(s)));
+    if (pf) {
+      const sync = () => { const v = card.querySelector(".fprim").value; chosen.delete(v);
+        card.querySelectorAll(".fchips .chip").forEach((b) => { b.disabled = b.dataset.o === v; b.classList.toggle("sel", chosen.has(b.dataset.o)); }); };
+      card.querySelector(".fprim").addEventListener("change", sync); setTimeout(sync);
+    }
     card.querySelectorAll(".fchips .chip").forEach((b) => {
       b.classList.toggle("sel", chosen.has(b.dataset.o));
       b.onclick = () => { chosen.has(b.dataset.o) ? chosen.delete(b.dataset.o) : chosen.add(b.dataset.o); b.classList.toggle("sel"); };
@@ -331,7 +443,9 @@ async function viewReconcile(q) {
     card.querySelector(".fsave").onclick = async () => {
       try {
         await api("PUT", `/api/queues/${q}/records/${encodeURIComponent(it.record.id)}/final`, {
-          decision: card.querySelector(".fdec").value, fields: fname ? { [fname]: [...chosen] } : {},
+          decision: card.querySelector(".fdec").value,
+          fields: { ...(fname ? { [fname]: [...chosen].filter((x) => !pf || x !== card.querySelector(".fprim").value) } : {}),
+                    ...(pf ? { [pf]: card.querySelector(".fprim").value || null } : {}) },
           note: card.querySelector(".fnote").value });
         toast("Final decision saved"); viewReconcile(q);
       } catch (e) { toast(e.message); }
@@ -364,6 +478,10 @@ async function viewStats(q) {
       <p class="muted">${s.ai_raters.length ? `AI raters: ${s.ai_raters.map(esc).join(", ")}. They never count towards the required human decisions.` : ""}</p>
       <table><tr><th>Pair</th><th>n</th><th>Agreement (Wilson 95%)</th><th>κ (approx. 95%)</th></tr>
         ${s.pairwise_cohen.map((p) => `<tr><td>${esc(p.a)} × ${esc(p.b)}${p.involves_ai ? ` <span class="tag">AI</span>` : ""}</td><td>${p.n}</td><td>${p.agreement} (${ci(p.agreement_ci95_wilson)})</td><td>${p.kappa} (${ci(p.kappa_ci95_approx)})</td></tr>`).join("") || `<tr><td colspan="4" class="muted">Needs two reviewers with common records.</td></tr>`}</table>
+      ${s.by_question && s.by_question.length ? `<h2>By question of the decision tree (Cohen's κ)</h2>
+      <p class="muted">Each pair's agreement on each question, over the records where both answered it, and on the primary stage.</p>
+      <table><tr><th>Question</th><th>Pair</th><th>n</th><th>Agreement</th><th>κ</th></tr>
+        ${s.by_question.map((r) => `<tr><td title="${esc((s.questions || {})[r.question] || "")}">${esc(r.question)}</td><td>${esc(r.a)} × ${esc(r.b)}</td><td>${r.n}</td><td>${r.agreement}</td><td>${r.kappa}</td></tr>`).join("")}</table>` : ""}
       <p class="muted">Fleiss' κ, human reviewers: ${s.fleiss_humans ? `${s.fleiss_humans.kappa} (n=${s.fleiss_humans.n}, ${s.fleiss_humans.raters} raters)` : "—"}
         · all raters including AI: ${s.fleiss_all_raters ? `${s.fleiss_all_raters.kappa} (n=${s.fleiss_all_raters.n}, ${s.fleiss_all_raters.raters} raters)` : "—"}</p>
     </div>`;

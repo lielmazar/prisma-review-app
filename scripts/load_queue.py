@@ -6,6 +6,8 @@
 The S3 bucket is read from the CloudFormation stack output (default stack: PrismaReviewApp),
 using your normal AWS credentials. Once anyone has recorded a decision in a queue, its records
 are not replaced unless you pass --force: record ids and order must stay fixed during screening.
+AI raters' decisions (decisions/ai-*) do not block a reload; reload them afterwards with
+load_ai_decisions.py --force if the records' drafts changed.
 """
 import argparse
 import json
@@ -24,20 +26,26 @@ def bucket_from_stack(stack):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("folder", help="folder holding queue.json and records.json; its name is the queue id")
+    ap.add_argument("folder", help="folder holding records.json (and queue.json); its name is the queue id")
+    ap.add_argument("--config", help="queue.json to use instead of the one in the folder")
     ap.add_argument("--local", help="dev data folder instead of S3")
     ap.add_argument("--stack", default="PrismaReviewApp")
     ap.add_argument("--bucket")
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
     qid = os.path.basename(os.path.normpath(a.folder))
-    cfg = json.load(open(os.path.join(a.folder, "queue.json"), encoding="utf-8"))
+    cfg = json.load(open(a.config or os.path.join(a.folder, "queue.json"), encoding="utf-8"))
     recs = json.load(open(os.path.join(a.folder, "records.json"), encoding="utf-8"))
     ids = [r["id"] for r in recs]
     assert len(ids) == len(set(ids)), "duplicate record ids"
     store = LocalStore(a.local) if a.local else S3Store(a.bucket or bucket_from_stack(a.stack))
-    if store.list_keys(f"queues/{qid}/decisions/") and not a.force:
-        sys.exit(f"queue '{qid}' already has decisions; not replacing its records (use --force)")
+    human = [k for k in store.list_keys(f"queues/{qid}/decisions/") if "/decisions/ai-" not in k]
+    if human and not a.force:
+        sys.exit(f"queue '{qid}' already has {len(human)} human decisions; not replacing it (use --force)")
+    if cfg.get("tree"):
+        from backend import tree as dtree
+        codes = cfg["fields"][cfg.get("tree_field", "primary")]["options"]
+        dtree.check(cfg["tree"], codes)
     store.put_json(f"queues/{qid}/queue.json", cfg)
     store.put_json(f"queues/{qid}/records.json", recs)
     print(f"loaded queue '{qid}': {len(recs)} records")
