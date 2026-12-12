@@ -46,6 +46,10 @@ cdk bootstrap        # once per account and region
 cdk deploy           # prints AppUrl, DataBucket, UserPoolId, ApiUrl
 ```
 
+The stack deploys to `us-east-1`, the region of the OpenAlex snapshot bucket (`s3://openalex`), so
+later engine runs can read the snapshot without cross-region transfer; pass `-c region=<name>` to
+override. Run `cdk bootstrap aws://<account>/us-east-1` if that region is not bootstrapped yet, and
+set `AWS_REGION=us-east-1` (or `--region us-east-1`) for the AWS CLI commands in `scripts/`.
 The Cognito domain prefix defaults to `prisma-review-<account id>`; pass
 `-c cognito_prefix=<name>` to choose another.
 

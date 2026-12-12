@@ -6,6 +6,7 @@
 set -euo pipefail
 EMAIL="$1"; shift
 STACK="${STACK:-PrismaReviewApp}"
+export AWS_REGION="${AWS_REGION:-us-east-1}"
 POOL=$(aws cloudformation describe-stacks --stack-name "$STACK" \
   --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" --output text)
 aws cognito-idp admin-create-user --user-pool-id "$POOL" --username "$EMAIL" \

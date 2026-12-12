@@ -18,7 +18,7 @@ from backend.store import LocalStore, S3Store  # noqa: E402
 
 def bucket_from_stack(stack):
     import boto3
-    outs = boto3.client("cloudformation").describe_stacks(StackName=stack)["Stacks"][0]["Outputs"]
+    outs = boto3.client("cloudformation", region_name=os.environ.get("AWS_REGION", "us-east-1")).describe_stacks(StackName=stack)["Stacks"][0]["Outputs"]
     return next(o["OutputValue"] for o in outs if o["OutputKey"] == "DataBucket")
 
 
