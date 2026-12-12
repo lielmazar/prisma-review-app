@@ -743,7 +743,7 @@ def plan(store, user, **_):
     paper = [{"section": sec, "ready": all(x["status"] in ("done", "ongoing") for x in xs),
               "waiting_for": [x["title"] for x in xs if x["status"] not in ("done", "ongoing")]}
              for sec, xs in sections.items() if sec != "—"]
-    order = ["Title page", "3.4", "3.5", "3.6", "4.1", "4.2", "4.3", "4.4", "4.5", "5", "6", "7", "CRediT", "Data availability"]
+    order = ["Title page", "3.3", "3.4", "3.5", "3.6", "3.7", "4.1", "4.2", "4.3", "4.4", "4.5", "5", "6", "7", "CRediT", "Data availability"]
     paper.sort(key=lambda x: order.index(x["section"]) if x["section"] in order else 99)
     return {"steps": out, "columns": spec["columns"], "phases": spec["phases"], "critical_path": spec["critical_path"],
             "cost_total": spec["cost_total"], "spent_usd": round(sum(spent.values()), 2),

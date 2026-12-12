@@ -187,7 +187,7 @@ python -m pipeline lock                               # lock labels, freeze prom
 python -m pipeline extraction-sample                  # 50 included studies for two extractors
 python -m pipeline screen --model <id> --repeat 1     # the model runs (Anthropic batches: then `collect`)
 python -m pipeline baselines                          # TF-IDF logistic regression and active-learning simulation
-python -m pipeline fulltext                           # open full texts, with the route of each
+python -m pipeline fulltext                           # open full texts (OpenAlex, Semantic Scholar, arXiv), route of each
 python -m pipeline extract --model <id> --repeat 1    # full-text screening and extraction
 python -m pipeline synthesise-all                     # each run's synthesis
 python -m pipeline verify                             # cited DOIs resolve? and the claim sample to check
@@ -195,7 +195,10 @@ python -m pipeline export                             # outcomes with bootstrap 
 python -m pipeline deposit                            # pseudonymised bundle for Zenodo
 ```
 
-**Connectors** (`pipeline/connectors/`): OpenAlex, Crossref, Semantic Scholar; models through the Anthropic API
+**Connectors** (`pipeline/connectors/`): OpenAlex, Crossref, Semantic Scholar (paced to one request per second with a
+key, one per 3.5 s in the shared anonymous pool, with Retry-After back-off on 429), arXiv (one request every three
+seconds on a single connection, at most 2,000 results per call, as its terms of use and user manual require; used as
+the last full-text route); models through the Anthropic API
 (Message Batches at half price), Amazon Bedrock (Converse with your IAM credentials, no key; Cohere or Titan
 embeddings) or any OpenAI-compatible endpoint, and a simulated connection for dry runs. A model's connection, endpoint,
 prices and key name are fields of its record in Study records → Models. Keys come only from the environment or AWS
@@ -211,3 +214,5 @@ on Zenodo at submission.
 
 `tests/test_pipeline.py` runs every command in order on a local store against simulated services.
 
+
+Thank you to arXiv for use of its open access interoperability.

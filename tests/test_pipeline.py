@@ -30,7 +30,7 @@ def work(w):
             "type": "article", "referenced_works": [f"https://openalex.org/{r}" for r in refs]}
 
 
-def fake_fetch(url, method="GET", headers=None, body=None, timeout=120, retries=5, raw=False):
+def fake_fetch(url, method="GET", headers=None, body=None, timeout=120, retries=5, raw=False, **kw):
     u = urllib.parse.urlparse(url)
     q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
     if u.netloc == "pdf.example":
@@ -64,6 +64,22 @@ def fake_fetch(url, method="GET", headers=None, body=None, timeout=120, retries=
         if "10.1000/" in u.path:
             return {"responseCode": 1}
         raise http.HttpError(404, "not found", url)
+    if u.netloc == "www.ebi.ac.uk":
+        if "/search" in u.path:
+            d = urllib.parse.unquote(q.get("query", "")).split('"')[1]
+            n = int(d.rsplit("w", 1)[-1])
+            ok = n % 12 == 0
+            return {"resultList": {"result": [{"doi": d, "pmcid": f"PMC{n}", "isOpenAccess": "Y"}] if ok else []}}
+        return b"<article><body><p>" + b"Europe PMC full text. " * 200 + b"</p></body></article>"
+    if u.netloc == "export.arxiv.org":
+        # works without an open copy elsewhere (number divisible by 4) have an arXiv preprint when divisible by 8
+        import re as _re
+        m = _re.search(r"ti:(\d{4})", urllib.parse.unquote_plus(u.query))
+        hit = f"W{m.group(1)}" if m and int(m.group(1)) % 8 == 0 else None
+        entry = (f'<entry><id>http://arxiv.org/abs/2401.0{hit[1:]}v1</id><title>{work(hit)["title"]}</title><summary>s</summary>'
+                 f'<link href="https://pdf.example/arxiv-{hit}.pdf" title="pdf" rel="related"/></entry>') if hit else ""
+        return (f'<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">'
+                f'<opensearch:totalResults>{1 if hit else 0}</opensearch:totalResults>{entry}</feed>').encode()
     if u.netloc == "api.semanticscholar.org":
         return [{"abstract": "Abstract from Semantic Scholar", "openAccessPdf": None} for _ in body["ids"]]
     raise AssertionError(f"unexpected request {url}")
@@ -178,6 +194,14 @@ def test_whole_pipeline(env):
     run("fulltext", "--local", data)
     ft = store.get_json("study/pipeline/fulltext.json")
     assert 0 < ft["got"] < ft["wanted"] and ft["routes"]["none"] > 0
+    assert ft["routes"].get("arxiv", 0) > 0 and ft["routes"].get("europepmc", 0) > 0
+    assert os.path.exists("fulltext_missing.csv")
+    manual = tmp_dir = os.path.abspath("manual")
+    os.makedirs(manual)
+    first_missing = open("fulltext_missing.csv").read().splitlines()[1].split(",")[0]
+    open(os.path.join(manual, f"{first_missing}.pdf"), "wb").write(b"%PDF-1.4 by hand")
+    run("fulltext", "--local", data, "--import", manual)
+    assert store.get_json("study/pipeline/fulltext.json")["log"][first_missing]["route"] == "manual"
     for m in ("m-prop", "m-open"):
         for rep in ("1", "2", "3"):
             run("extract", "--local", data, "--model", m, "--repeat", rep)

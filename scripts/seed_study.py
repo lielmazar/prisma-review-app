@@ -25,8 +25,11 @@ DECISIONS = [
      "used in engines, or reformed to syngas for fuel synthesis, they are in scope. Narrowed on 12 Dec 2026.", "changed"),
     ("models", "Models under test", "At least two model families: one proprietary and one with open weights; exact versions, "
      "temperature 0 and a fixed seed where possible. The models themselves are chosen during prompt development.", "adopted"),
-    ("cost-cap", "Cost cap", "Set once the broad pool of strategy 6 has been counted. At an assumed pool of 150,000 records, "
-     "all AI steps are estimated at about US$1,560 to 3,270 at list prices of 12 Dec 2026, most of it title-and-abstract screening.", "open"),
+    ("cost-cap", "Cost cap", "Set once the broad pool of strategy 6 has been counted. The drafted broad filter counts 248,659 records "
+     "(12 Dec 2026); at that size all AI steps are estimated at about US$2,310 to 4,940 at list prices of that date, most of it "
+     "title-and-abstract screening. A narrower filter (fuel terms within 12 fuel topics, 159,124 records) would cost about US$1,630 to 3,420.", "open"),
+    ("query-drafts", "Search query drafts", "Drafts of the strategy 1, 2, 3 and 6 queries were written from the earlier IASH pipeline's term "
+     "lists (prompts/queries/). They are checked and revised on the seed reviews before they are pushed and run.", "open"),
     ("sample-sizes", "Sample sizes", "Test sample 1,000 records; development sample 200; extraction reference 50 studies.", "adopted"),
     ("dates-types", "Dates and study types", "2010 to the snapshot date; preprints excluded among primary studies.", "adopted"),
     ("fn-weight", "Weight of a missed study", "A missed study counts 10 times a false inclusion in the cost-weighted MCC.", "adopted"),

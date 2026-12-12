@@ -104,13 +104,21 @@ def citing(wid, select=SEARCH_SELECT):
 
 
 def locations(wid):
-    """Full-text links OpenAlex lists for a work: best open-access location first."""
-    w = _get(f"/works/{short(wid)}", {"select": "id,doi,best_oa_location,locations"})
-    out = []
+    """Full-text routes OpenAlex lists for a work, in order: the best open-access PDF, other open-access PDFs,
+    then landing pages (whose declared PDF link is tried next)."""
+    w = _get(f"/works/{short(wid)}", {"select": "id,doi,best_oa_location,primary_location,locations"})
+    out, seen = [], set()
     best = w.get("best_oa_location") or {}
     if best.get("pdf_url"):
         out.append(("openalex-best", best["pdf_url"]))
+        seen.add(best["pdf_url"])
     for loc in w.get("locations") or []:
-        if loc.get("pdf_url") and loc["pdf_url"] not in [u for _, u in out]:
+        if loc.get("pdf_url") and loc["pdf_url"] not in seen and loc.get("is_oa", True):
             out.append(("openalex-location", loc["pdf_url"]))
+            seen.add(loc["pdf_url"])
+    for loc in [best, w.get("primary_location") or {}] + list(w.get("locations") or []):
+        lp = loc.get("landing_page_url")
+        if lp and lp not in seen and loc.get("is_oa", True):
+            out.append(("landing-page", lp))
+            seen.add(lp)
     return out

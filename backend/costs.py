@@ -21,7 +21,7 @@ PRICES = {
 }
 
 ASSUME = {
-    "pool": 150_000,            # records in the broad pool of strategy 6; the pilot broad filter returned 150,956 (set the real count in Study facts)
+    "pool": 248_659,            # broad pool of strategy 6: OpenAlex count of the drafted filter (prompts/queries/s6.txt), 12 Dec 2026
     "other_new": 25_000,        # records the other five strategies add to the union
     "prompt_tokens": 6_000,     # frozen screening prompt: criteria, both trees, in-scope lists, output format
     "record_tokens": 350,       # title and abstract

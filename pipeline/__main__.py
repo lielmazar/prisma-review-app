@@ -75,6 +75,9 @@ def main(argv=None):
 
     p = cmd("fulltext", fulltext.run, "Retrieve open full texts of works that passed title-and-abstract screening")
     p.add_argument("--model")
+    p.add_argument("--no-arxiv", action="store_true", help="skip the arXiv route (3 s per lookup)")
+    p.add_argument("--retry", action="store_true", help="try again the works that had no full text")
+    p.add_argument("--import", dest="import_dir", metavar="DIR", help="the manual route: PDFs named W123.pdf or 10.1000_x.pdf")
     p.add_argument("--limit", type=int)
 
     p = cmd("extract", extract.run, "Full-text screening and extraction by a model")

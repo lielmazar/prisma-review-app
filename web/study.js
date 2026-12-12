@@ -57,7 +57,7 @@ async function viewHome() {
         <div class="bar thick"><span style="width:${pct(ready, p.paper.length)}%"></span></div></div>
       <div><div class="muted small">AI cost</div><div>estimate ${esc(p.cost_total.label)}</div>
         <div class="small">spent ${money(p.spent_usd)} · cap ${money(p.cost_cap_usd)}</div>
-        <div class="muted small">pool of ${Number(p.settings.pool_size || p.assumptions.pool).toLocaleString("en-US")} records${p.settings.pool_size ? "" : " (assumed)"}</div></div>
+        <div class="muted small">pool of ${Number(p.settings.pool_size || p.assumptions.pool).toLocaleString("en-US")} records${p.settings.pool_size ? "" : " (drafted filter, not yet run)"}</div></div>
     </div>
     <div class="card"><div class="muted small">Next</div>${next.map((s) => `<div>• ${esc(s.title)} <span class="actors">${s.actors.map((a) => `<span class="actor ${a}">${ACTOR[a]}</span>`).join("")}</span></div>`).join("") || "Nothing left"}</div>
     ${ME.reviewer && mine.length ? `<div class="card"><div class="small muted">Your screening</div>${mine.map((q) =>

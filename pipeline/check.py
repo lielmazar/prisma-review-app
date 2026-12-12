@@ -1,7 +1,7 @@
 """Check every connector with one small request and record the result for the homepage (study/connectors.json).
 Keys are read but never printed."""
 from pipeline import common
-from pipeline.connectors import crossref, models as M, openalex, semanticscholar
+from pipeline.connectors import arxiv, crossref, models as M, openalex, semanticscholar
 
 
 def _try(fn):
@@ -16,7 +16,8 @@ def run(args):
     res = {
         "OpenAlex": _try(lambda: f"{openalex.count({'search': 'biodiesel machine learning'}):,} works for a test query"),
         "Crossref": _try(lambda: "known DOI found" if crossref.work("10.1136/bmj.n71") else "test DOI not found"),
-        "Semantic Scholar": _try(lambda: "abstract returned" if (semanticscholar.papers_by_doi(["10.1136/bmj.n71"]).get("10.1136/bmj.n71") or {}) else "no paper"),
+        "Semantic Scholar": _try(lambda: "record returned" if (semanticscholar.papers_by_doi(["10.1136/bmj.n71"]).get("10.1136/bmj.n71") or {}) else "no paper"),
+        "arXiv": _try(lambda: f"{arxiv.query('abs:biodiesel', max_results=1)[0]:,} preprints for a test query"),
     }
     with common.Job(store, "access", "check", vars(args)) as job:
         for m in common.items(store, "models"):
