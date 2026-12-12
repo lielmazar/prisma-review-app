@@ -4,7 +4,7 @@ Run from the repository root, in AWS CloudShell or anywhere with AWS credentials
   python -m pipeline <command> [options]          (add --local data to work on the dev server's folder)
 
 Every command records itself in the app's job log (study/jobs/), so the homepage shows when each step last ran,
-how it went and what it cost. Paid model steps stop before passing the cost cap set in Study facts.
+how it went and what it cost. Paid model steps stop before passing the cost cap set on the Progress page.
 """
 import argparse
 import sys
@@ -119,4 +119,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()  # a command that fails raises SystemExit with its reason; one that returns has succeeded

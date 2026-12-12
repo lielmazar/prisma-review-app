@@ -328,8 +328,8 @@ def rpc(store, rater, msg, modern):
     raise RpcError(-32601, f"method not found: {m}", http=404 if modern else 200)
 
 
-def handle_http(store, rater, method, headers, body):
-    """One HTTP request to the MCP endpoint. headers: lower-case names. Returns (status, headers, body)."""
+def handle_http(store, rater, method, headers, body, rpc_fn=None):
+    """One HTTP request to an MCP endpoint (this one, or rpc_fn's). headers: lower-case names. Returns (status, headers, body)."""
     jh = {"content-type": "application/json"}
     origin = headers.get("origin")
     if origin and origin not in ALLOWED_ORIGINS:
@@ -362,7 +362,7 @@ def handle_http(store, rater, method, headers, body):
             if got != want:
                 return 400, jh, json.dumps(_error(id_, -32020, f"Header mismatch: {h} is {got!r}, body has {want!r}"))
     try:
-        out = rpc(store, rater, msg, modern)
+        out = (rpc_fn or rpc)(store, rater, msg, modern)
         status = 200
     except RpcError as e:
         out, status = _error(id_, e.code if e.code else -32603, e.message, e.data), e.http

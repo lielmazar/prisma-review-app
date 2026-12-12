@@ -3,9 +3,11 @@ or locally through dev_server.py.
 
 Blinding rules, enforced here rather than in the browser:
 - a reviewer only ever receives a record's bibliographic fields and their own decision;
-- other reviewers' decisions, including those of AI raters such as Claude, are returned only by
-  admin endpoints, and only for records that have all required human decisions and that the
-  requesting admin has already decided (when the admin is also a reviewer).
+- every signed-in person is a researcher: they screen, reconcile, see agreement and export;
+- a record is screened by the first `reviewers_required` researchers who decide it (two by default);
+  once it has them it is no longer offered to anyone else, and a further decision is refused;
+- other people's decisions, including those of AI raters such as Claude, are shown only for records that
+  already have all the required human decisions, so nobody sees them while they could still screen it.
 """
 import base64
 import csv
@@ -17,16 +19,20 @@ import time
 from collections import defaultdict
 
 try:
-    from . import mcp, oauth, stats, study, tree as dtree
+    from . import auto, mcp, oauth, protocol, research_mcp, stats, study, tree as dtree
     from .store import from_env
 except ImportError:  # Lambda: files sit at the package root
+    import auto
     import mcp
     import oauth
+    import protocol
+    import research_mcp
     import stats
     import study
     import tree as dtree
     from store import from_env
 
+RESEARCHERS = "researchers"  # the one Cognito group for people; AI raters are in ai-raters
 RID = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 QID = re.compile(r"^[a-z0-9-]{1,60}$")
 BLIND_FIELDS = ("id", "title", "abstract", "doi", "url", "year", "venue", "type", "authors")
@@ -157,10 +163,14 @@ def list_queues(store, user, **_):
         if len(parts) == 3 and parts[2] == "queue.json":
             q = parts[1]
             cfg, recs = load_queue(store, q)
-            mine = my_decided_ids(store, q, user["sub"]) if user["reviewer"] else set()
+            mine = my_decided_ids(store, q, user["sub"])
+            ids = {r["id"] for r in recs}
+            need, counts = cfg.get("reviewers_required", 2), human_counts(store, q)
             out.append({"id": q, "title": cfg["title"], "description": cfg.get("description", ""),
                         "kind": cfg.get("kind", "screening"), "order_key": cfg.get("order_key", 99),
-                        "total": len(recs), "mine_done": len(mine & {r["id"] for r in recs}),
+                        "total": len(recs), "mine_done": len(mine & ids), "reviewers_required": need,
+                        "complete": sum(1 for i in ids if counts.get(i, 0) >= need),
+                        "open_to_me": sum(1 for i in ids if i not in mine and counts.get(i, 0) < need),
                         "locked": study.is_locked(store, q)})
     out.sort(key=lambda x: (x["order_key"], x["id"]))
     return out
@@ -180,8 +190,10 @@ def next_record(store, user, q, query, **_):
     after = query.get("after")
     ids = [r["id"] for r in recs]
     start = ids.index(after) + 1 if after in ids else 0
+    need = cfg.get("reviewers_required", 2)
+    counts = human_counts(store, q)
     for r in recs[start:] + recs[:start]:
-        if r["id"] not in mine:
+        if r["id"] not in mine and counts.get(r["id"], 0) < need:
             return {"record": blind(r)}
     return {"record": None}
 
@@ -197,11 +209,13 @@ def get_record(store, user, q, rid, **_):
 
 
 def put_decision(store, user, q, rid, body, **_):
-    if not user["reviewer"]:
-        raise HttpError(403, "only reviewers can screen")
+    require_researcher(user)
     cfg, recs = load_queue(store, q)
     if not any(r["id"] == rid for r in recs):
         raise HttpError(404, "no such record")
+    mine_before = store.get_json(f"queues/{q}/decisions/{user['sub']}/{rid}.json") is not None
+    if not mine_before and human_counts(store, q).get(rid, 0) >= cfg.get("reviewers_required", 2):
+        raise HttpError(409, "this record already has its screeners")
     if store.get_json(f"queues/{q}/final/{rid}.json") is not None:
         raise HttpError(409, "this record is already reconciled")
     refuse_if_locked(store, q)
@@ -213,13 +227,24 @@ def put_decision(store, user, q, rid, body, **_):
     return obj
 
 
-def require_admin(user):
-    if not user["admin"]:
-        raise HttpError(403, "admins only")
+def require_researcher(user):
+    if not user.get("researcher"):
+        raise HttpError(403, "researchers only")
+
+
+def human_counts(store, q):
+    """How many people (not AI raters) have decided each record, from the key names alone (no reads)."""
+    out = defaultdict(int)
+    pre = f"queues/{q}/decisions/"
+    for k in store.list_keys(pre):
+        parts = k[len(pre):].split("/")
+        if len(parts) == 2 and parts[1].endswith(".json") and not parts[0].startswith(AI_PREFIX):
+            out[parts[1][:-5]] += 1
+    return out
 
 
 def reconcile(store, user, q, query, **_):
-    require_admin(user)
+    require_researcher(user)
     cfg, recs = load_queue(store, q)
     need = cfg.get("reviewers_required", 2)
     decs, finals = all_decisions(store, q), all_finals(store, q)
@@ -227,8 +252,8 @@ def reconcile(store, user, q, query, **_):
     out = []
     for r in recs:
         d = decs.get(r["id"], {})
-        if len(humans(d)) < need or (user["reviewer"] and user["sub"] not in d):
-            continue  # not complete, or the admin has not screened it yet: keep blind
+        if len(humans(d)) < need:
+            continue  # not complete: someone could still screen it, so keep everyone blind
         hd = humans(d)
         labels = {v["decision"] for v in hd.values()}
         stages = {json.dumps(v.get("fields") or {}, sort_keys=True) for v in hd.values()}
@@ -247,7 +272,7 @@ def reconcile(store, user, q, query, **_):
 
 
 def put_final(store, user, q, rid, body, **_):
-    require_admin(user)
+    require_researcher(user)
     cfg, recs = load_queue(store, q)
     if not any(r["id"] == rid for r in recs):
         raise HttpError(404, "no such record")
@@ -264,7 +289,7 @@ def put_final(store, user, q, rid, body, **_):
 
 
 def queue_stats(store, user, q, **_):
-    require_admin(user)
+    require_researcher(user)
     cfg, recs = load_queue(store, q)
     ids = [r["id"] for r in recs]
     decs, finals = all_decisions(store, q), all_finals(store, q)
@@ -329,7 +354,7 @@ def fmt_path(p):
 
 
 def export_csv(store, user, q, **_):
-    require_admin(user)
+    require_researcher(user)
     cfg, recs = load_queue(store, q)
     decs, finals = all_decisions(store, q), all_finals(store, q)
     reviewers = sorted({v["reviewer"] for d in decs.values() for v in d.values()})
@@ -367,8 +392,43 @@ ROUTES = [
 ]
 
 
+RUNNER = None
+
+
+def runner():
+    global RUNNER
+    RUNNER = RUNNER or auto.CodeBuildRunner()
+    return RUNNER
+
+
+def auto_state(store, user, **_):
+    return auto.state(store)
+
+
+def auto_run(store, user, key, **_):
+    return auto.run_now(store, runner(), user, key)
+
+
+def list_files(store, user, query, **_):
+    """Files the automatic runs wrote (hash files, exports, the deposit bundle), with download links valid 1 hour."""
+    item = query.get("item", "")
+    if item and not re.match(r"^[a-z-]{1,40}$", item):
+        raise HttpError(400, "bad item")
+    pre = f"study/artifacts/{item + '/' if item else ''}"
+    keys = sorted((k for k in store.list_keys(pre) if not k.endswith("/")), reverse=True)[:200]
+    url = getattr(store, "presign", None)
+    return [{"key": k, "name": k[len("study/artifacts/"):], "url": url(k) if url else None} for k in keys]
+
+
+EXTRA_ROUTES = [
+    ("GET", r"^/api/auto$", auto_state),
+    ("PUT", r"^/api/auto/(?P<key>[A-Za-z0-9_.-]{1,120})/run$", auto_run),
+    ("GET", r"^/api/files$", list_files),
+]
+
+
 def dispatch(store, user, method, path, query, body):
-    for m, pat, fn in ROUTES + study.ROUTES:
+    for m, pat, fn in ROUTES + study.ROUTES + protocol.ROUTES + EXTRA_ROUTES:
         mt = re.match(pat, path)
         if mt and m == method:
             kw = mt.groupdict()
@@ -385,10 +445,11 @@ def user_from_claims(c):
     groups = c.get("cognito:groups") or []
     if isinstance(groups, str):  # HTTP API passes arrays as "[a b]"
         groups = groups.strip("[]").replace(",", " ").split()
-    if "ai-raters" in groups:  # AI rater accounts use /mcp only, never the reviewers' API
+    if "ai-raters" in groups:  # AI rater accounts use /mcp only, never the researchers' API
         raise HttpError(403, "this account rates through the MCP server")
-    return {"sub": c["sub"], "email": c.get("email", c["sub"]),
-            "admin": "admins" in groups, "reviewer": "reviewers" in groups}
+    if RESEARCHERS not in groups:
+        raise HttpError(403, "this account is not a researcher of this study")
+    return {"sub": c["sub"], "email": c.get("email", c["sub"]), "researcher": True}
 
 
 _store = None
@@ -411,19 +472,23 @@ def mcp_and_oauth(event):
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     base = os.environ.get("PUBLIC_BASE") or "https://" + event["requestContext"]["domainName"]
     body = _body_text(event)
-    if path == "/mcp":
+    if path in ("/mcp", "/mcp/research"):
+        research = path == "/mcp/research"
         authz = headers.get("authorization", "")
         if not authz.lower().startswith("bearer "):
-            return _http(401, {"www-authenticate": oauth.www_authenticate(base), "content-type": "application/json"},
+            return _http(401, {"www-authenticate": oauth.www_authenticate(base, path), "content-type": "application/json"},
                          json.dumps({"error": "unauthorized"}))
         try:
-            rater = oauth.rater_from_claims(oauth.verify(authz[7:].strip()))
+            claims = oauth.verify(authz[7:].strip(), group=oauth.RESEARCHER_GROUP if research else oauth.RATER_GROUP)
+            who = oauth.researcher_from_claims(claims) if research else oauth.rater_from_claims(claims)
         except oauth.AuthError as e:
             h = {"content-type": "application/json"}
             if e.status == 401:
-                h["www-authenticate"] = oauth.www_authenticate(base) + f', error="{e.error}"'
+                h["www-authenticate"] = oauth.www_authenticate(base, path) + f', error="{e.error}"'
             return _http(e.status, h, json.dumps({"error": e.error, "error_description": e.desc}))
-        return _http(*mcp.handle_http(_store, rater, method, headers, body))
+        if research:
+            return _http(*research_mcp.handle_http(_store, who, method, headers, body))
+        return _http(*mcp.handle_http(_store, who, method, headers, body))
     return _http(*oauth.handle_http(mcp.secret(_store), base, method, path,
                                     event.get("queryStringParameters") or {}, headers, body))
 
@@ -431,8 +496,10 @@ def mcp_and_oauth(event):
 def handler(event, context):
     global _store
     _store = _store or from_env()
+    if event.get("auto") or event.get("source") == "aws.codebuild":  # the schedule, or a pipeline build that ended
+        return auto.tick(_store, runner())
     p = event.get("rawPath", "")
-    if p == "/mcp" or p.startswith("/oauth/") or p.startswith("/.well-known/"):
+    if p in ("/mcp", "/mcp/research") or p.startswith("/oauth/") or p.startswith("/.well-known/"):
         return mcp_and_oauth(event)
     try:
         claims = event["requestContext"]["authorizer"]["jwt"]["claims"]

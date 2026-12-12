@@ -132,9 +132,9 @@ function wireQmarks() {
 /* ---------------- shell ---------------- */
 function renderShell() {
   const nav = $("#nav");
-  nav.innerHTML = `<a href="#/">Progress</a><a href="#/queues">Screening</a><a href="#/study">Study records</a>${ME.admin ? `<a href="#/outcomes">Outcomes</a>` : ""}`;
+  nav.innerHTML = `<a href="#/">Progress</a><a href="#/protocol">Protocol</a><a href="#/queues">Screening</a><a href="#/study">Study records</a><a href="#/outcomes">Outcomes</a>`;
   const who = $("#who");
-  const role = [ME.reviewer && "reviewer", ME.admin && "admin"].filter(Boolean).join(", ");
+  const role = "researcher";
   if (CFG.mode === "dev") {
     who.innerHTML = `<select id="devsel" aria-label="Dev user">${CFG.devUsers.map((u) =>
       `<option ${u === devUser() ? "selected" : ""}>${esc(u)}</option>`).join("")}</select><span>${esc(role)}</span>`;
@@ -152,6 +152,7 @@ const routes = [
   [/^#\/study\/split$/, () => viewSplit()],
   [/^#\/study(?:\/([a-z_]+))?$/, (t) => viewStudy(t)],
   [/^#\/outcomes$/, () => viewOutcomes()],
+  [/^#\/protocol(?:\/v\/(\d+))?$/, (v) => viewProtocol(v)],
   [/^#\/q\/([^/]+)\/screen(?:\/([^/]+))?$/, viewScreen],
   [/^#\/q\/([^/]+)\/reconcile$/, viewReconcile],
   [/^#\/q\/([^/]+)\/stats$/, viewStats],
@@ -175,15 +176,16 @@ async function route() {
 async function viewQueues() {
   const qs = await api("GET", "/api/queues");
   $("#view").innerHTML = `<h1>Screening and extraction queues</h1>` + (qs.length ? qs.map((q) => {
-    const pct = q.total ? Math.round((100 * q.mine_done) / q.total) : 0;
+    const pct = q.total ? Math.round((100 * q.complete) / q.total) : 0;
     const guideLink = ` · <a href="#" data-guide="${q.id}">Screening guide</a>`;
-    const admin = ME.admin ? ` · <a href="#/q/${q.id}/reconcile">Reconcile</a> · <a href="#/q/${q.id}/stats">Agreement</a> · <a href="#" data-export="${q.id}">Export CSV</a>` : "";
+    const admin = ` · <a href="#/q/${q.id}/reconcile">Reconcile</a> · <a href="#/q/${q.id}/stats">Agreement</a> · <a href="#" data-export="${q.id}">Export CSV</a>`;
     return `<div class="card"><div class="qrow"><div><div class="title">${esc(q.title)}</div>
       <div class="muted">${esc(q.description)}</div></div>
-      ${ME.reviewer && q.total ? `<button class="primary" onclick="location.hash='#/q/${q.id}/screen'">${q.mine_done < q.total ? (q.kind === "extraction" ? "Extract" : "Screen") : "Review mine"}</button>` : ""}
+      ${q.total && (q.open_to_me || q.mine_done) ? `<button class="primary" onclick="location.hash='#/q/${q.id}/screen'">${q.open_to_me ? (q.kind === "extraction" ? "Extract" : "Screen") : "Review mine"}</button>` : ""}
       ${q.locked ? `<span class="lock">locked</span>` : ""}${!q.total ? `<span class="muted small">no records yet</span>` : ""}</div>
-      <div class="meta" style="margin:.6rem 0 0">${ME.reviewer ? `You: ${q.mine_done} of ${q.total} decided` : `${q.total} records`}${guideLink}${admin}</div>
-      ${ME.reviewer ? `<div class="bar"><span style="width:${pct}%"></span></div>` : ""}</div>`;
+      <div class="meta" style="margin:.6rem 0 0">${q.complete} of ${q.total} have their ${q.reviewers_required} screeners · you decided ${q.mine_done}
+        · ${q.open_to_me} still open to you${guideLink}${admin}</div>
+      <div class="bar"><span style="width:${pct}%"></span></div></div>`;
   }).join("") : `<p class="muted">No queues loaded yet.</p>`);
   document.querySelectorAll("[data-guide]").forEach((a) => a.onclick = async (e) => {
     e.preventDefault();

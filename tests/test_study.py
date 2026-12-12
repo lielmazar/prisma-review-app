@@ -8,9 +8,9 @@ from backend import app, study
 from backend.store import LocalStore
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-A = {"sub": "a", "email": "a@x", "admin": True, "reviewer": True}
-B = {"sub": "b", "email": "b@x", "admin": False, "reviewer": True}
-C = {"sub": "c", "email": "c@x", "admin": False, "reviewer": True}
+A = {"sub": "a", "email": "a@x", "researcher": True}
+B = {"sub": "b", "email": "b@x", "researcher": True}
+C = {"sub": "c", "email": "c@x", "researcher": True}
 
 
 def qcfg(q):
@@ -46,15 +46,19 @@ def test_plan_starts_empty_and_counts_steps(store):
     assert any(x["section"] == "4.2" and not x["ready"] for x in p["paper"])
 
 
-def test_settings_admin_only_and_typed(store):
+def test_settings_researchers_only_and_typed(store):
     with pytest.raises(app.HttpError) as e:
-        call(store, B, "PUT", "/api/study/settings", {"second_screener": "Dana"})
+        call(store, {"sub": "n", "email": "n@x"}, "PUT", "/api/study/settings", {"cost_cap_usd": "100"})
     assert e.value.status == 403
-    call(store, A, "PUT", "/api/study/settings", {"second_screener": "Dana", "pool_size": "120000"})
+    call(store, A, "PUT", "/api/study/settings", {"pool_size": "120000"})
     s = call(store, B, "GET", "/api/study/settings")
     assert s["pool_size"] == 120000
+    store.put_json("study/researchers.json", [{"email": "a@x"}, {"email": "b@x", "status": "FORCE_CHANGE_PASSWORD"}])
     p = call(store, B, "GET", "/api/study/plan")
-    assert next(x for x in p["steps"] if x["id"] == "screener")["status"] == "done"
+    scr = next(x for x in p["steps"] if x["id"] == "screener")
+    assert scr["status"] == "done" and "b@x (invited, not signed in yet)" in scr["detail"]
+    cap = next(x for x in p["steps"] if x["id"] == "cap")
+    assert [f["name"] for f in cap["facts"]] == ["cost_cap_usd"]
     assert not any("register" in x["id"] for x in p["steps"])
     with pytest.raises(app.HttpError):
         call(store, A, "PUT", "/api/study/settings", {"submitted_date": "12 Dec"})
@@ -79,17 +83,15 @@ def test_plan_matches_the_timeline_and_estimates_costs(store):
 
 def test_registry_permissions_and_validation(store):
     with pytest.raises(app.HttpError) as e:
-        call(store, B, "PUT", "/api/study/c/models/new", {"name": "M", "version_id": "v1", "kind": "open"})
+        call(store, {"sub": "n", "email": "n@x"}, "PUT", "/api/study/c/models/new", {"name": "M", "version_id": "v1", "kind": "open"})
     assert e.value.status == 403
     m = call(store, A, "PUT", "/api/study/c/models/new", {"name": "M", "version_id": "v1", "kind": "open"})
     with pytest.raises(app.HttpError) as e:
         call(store, A, "PUT", "/api/study/c/models/new", {"name": "M", "version_id": "v1", "kind": "mystery"})
     assert e.value.status == 400
-    # reviewers nominate; only the author or an admin edits
+    # any researcher nominates and edits; the author stays recorded
     n = call(store, B, "PUT", "/api/study/c/nominations/new", {"doi": "10.1/x", "title": "T", "stage": "CHEM"})
-    with pytest.raises(app.HttpError) as e:
-        call(store, C, "PUT", f"/api/study/c/nominations/{n['id']}", {"doi": "10.1/x", "title": "T2", "stage": "CHEM"})
-    assert e.value.status == 403
+    assert call(store, C, "PUT", f"/api/study/c/nominations/{n['id']}", {"doi": "10.1/x", "title": "T2", "stage": "CHEM"})["by"] == "b@x"
     call(store, A, "PUT", f"/api/study/c/nominations/{n['id']}", {"doi": "10.1/x", "title": "T", "stage": "CHEM", "status": "added"})
     # a run must point to an existing model
     with pytest.raises(app.HttpError):
@@ -176,7 +178,7 @@ def test_outcomes_from_run_outputs(store):
     rep = o["repeatability"][0]
     assert rep["common_records"] == 2 and rep["changed"]["k"] == 1 and rep["jaccard_mean"] == 0.5
     with pytest.raises(app.HttpError):
-        call(store, B, "GET", "/api/study/outcomes")
+        call(store, {"sub": "n", "email": "n@x"}, "GET", "/api/study/outcomes")
 
 
 def test_search_ids_feed_recall(store):

@@ -4,7 +4,7 @@ The zip holds study records, locks, prompt versions, search IDs, model-run outpu
 queue settings, records and decisions (reviewer e-mail addresses and account ids replaced by R1, R2, ... and AI
 raters by their model names), the code commit, and a MANIFEST with the SHA-256 of every file. Full-text PDFs are
 left out (publishers' copyright); their routes are in the full-text log. Upload the zip to Zenodo yourself and
-record its DOI in Study facts.
+record its DOI on the deposit item of the Progress page.
 """
 import hashlib
 import io
@@ -71,4 +71,4 @@ def run(args):
         open(os.path.join(args.out, name), "wb").write(data)
         store.put_bytes(f"deposit/{name}", data)
         job.rec["summary"] = f"{name}: {len(manifest):,} files, {len(data) / 1e6:.1f} MB, SHA-256 {hashlib.sha256(data).hexdigest()[:12]}…"
-        common.say(job.rec["summary"] + f"\nSaved to {args.out}/ and to the data bucket (deposit/). Upload it to Zenodo and record the DOI in Study facts.")
+        common.say(job.rec["summary"] + f"\nSaved to {args.out}/ and to the data bucket (deposit/). Upload it to Zenodo and record the DOI on the deposit item of the Progress page.")

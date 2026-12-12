@@ -18,8 +18,8 @@ from .store import LocalStore
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 DEV_USERS = {
-    "liel@example.org": {"admin": True, "reviewer": True},
-    "reviewer2@example.org": {"admin": False, "reviewer": True},
+    "liel@example.org": {"researcher": True},
+    "reviewer2@example.org": {"researcher": True},
 }
 
 

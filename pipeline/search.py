@@ -79,7 +79,7 @@ def run(args):
                 st = common.settings(store)
                 st["pool_size"] = len(ids)
                 store.put_json("study/settings.json", st)
-                common.say(f"pool size recorded in Study facts: {len(ids):,}")
+                common.say(f"pool size recorded: {len(ids):,}")
             job.rec["summary"] = f"{iid}: {len(ids):,} works"
         elif s == "s4":
             seeds = seed_reviews(store)

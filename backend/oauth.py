@@ -10,7 +10,8 @@ This Lambda is the authorization server the connector sees; Cognito does the sig
 
 PKCE runs end to end: the chat app's code_challenge goes to Cognito and its code_verifier to Cognito's token
 endpoint. Cognito's one callback URL is ours; the chat app's redirect URI and state travel in a signed state.
-The MCP endpoint then accepts Cognito access tokens issued to the MCP client for users in the ai-raters group.
+There are two MCP endpoints behind it: /mcp accepts access tokens of users in the ai-raters group only, and
+/mcp/research (the researchers' protocol and progress tools) those of users in the researchers group only.
 """
 import base64
 import hashlib
@@ -24,6 +25,8 @@ import urllib.request
 
 SCOPES = ["openid", "email", "profile"]
 RATER_GROUP = "ai-raters"
+RESEARCHER_GROUP = "researchers"
+RESOURCES = {"/mcp": ("Literature screening", RATER_GROUP), "/mcp/research": ("PRISMA review: protocol and progress", RESEARCHER_GROUP)}
 REDIRECT_EXACT = {"https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback",
                   "https://chatgpt.com/connector_platform_oauth_redirect"}
 REDIRECT_PREFIX = ("https://chatgpt.com/connector/oauth/",)
@@ -73,9 +76,9 @@ def read_state(key, state):
 
 # ---------- discovery ----------
 
-def protected_resource(base):
-    return {"resource": base + "/mcp", "authorization_servers": [base], "scopes_supported": SCOPES,
-            "bearer_methods_supported": ["header"], "resource_name": "Literature screening"}
+def protected_resource(base, path="/mcp"):
+    return {"resource": base + path, "authorization_servers": [base], "scopes_supported": SCOPES,
+            "bearer_methods_supported": ["header"], "resource_name": RESOURCES[path][0]}
 
 
 def as_metadata(base):
@@ -86,8 +89,8 @@ def as_metadata(base):
             "authorization_response_iss_parameter_supported": True}
 
 
-def www_authenticate(base):
-    return (f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource/mcp", '
+def www_authenticate(base, path="/mcp"):
+    return (f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource{path}", '
             f'scope="{" ".join(SCOPES)}"')
 
 
@@ -112,7 +115,7 @@ def authorize(key, base, q):
     if not q.get("code_challenge") or q.get("code_challenge_method", "S256") != "S256":
         raise AuthError(400, "invalid_request", "PKCE with S256 is required")
     res = q.get("resource")
-    if res and res.rstrip("/") not in (base + "/mcp", base):
+    if res and res.rstrip("/") not in [base + p for p in RESOURCES] + [base]:
         raise AuthError(400, "invalid_target", "unknown resource")
     state = sign_state(key, {"r": redirect, "s": q.get("state", ""), "t": int(time.time())})
     params = {"response_type": "code", "client_id": env("MCP_CLIENT_ID"), "redirect_uri": base + "/oauth/callback",
@@ -195,7 +198,7 @@ def rs256_ok(n, e, signing_input, sig):
     return hmac.compare_digest(em, expected)
 
 
-def verify(token_str, fetch=None, at=None):
+def verify(token_str, fetch=None, at=None, group=RATER_GROUP):
     try:
         h, p, s = token_str.split(".")
         header, claims = json.loads(_unb64(h)), json.loads(_unb64(p))
@@ -211,8 +214,9 @@ def verify(token_str, fetch=None, at=None):
         raise AuthError(401, "invalid_token", "token not issued for this server")
     if (at or time.time()) >= claims.get("exp", 0):
         raise AuthError(401, "invalid_token", "token expired")
-    if RATER_GROUP not in (claims.get("cognito:groups") or []):
-        raise AuthError(403, "insufficient_scope", "this account is not an AI rater account")
+    if group not in (claims.get("cognito:groups") or []):
+        raise AuthError(403, "insufficient_scope", "this account is not an AI rater account" if group == RATER_GROUP
+                        else "this account is not a researcher of this study")
     return claims
 
 
@@ -232,6 +236,12 @@ def rater_from_claims(claims, lookup=None):
     return {"sub": "ai-" + sub, "label": _LABELS[sub]}
 
 
+def researcher_from_claims(claims, lookup=None):
+    """A researcher's identity from the token, labelled with the account's e-mail (access tokens carry no e-mail)."""
+    r = rater_from_claims(claims, lookup)
+    return {"sub": claims["sub"], "email": r["label"], "researcher": True}
+
+
 def _email_of(username):
     import boto3
     u = boto3.client("cognito-idp").admin_get_user(UserPoolId=env("USER_POOL_ID"), Username=username)
@@ -246,6 +256,8 @@ def handle_http(key, base, method, path, query, headers, body):
     try:
         if method == "GET" and path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"):
             return 200, jh, json.dumps(protected_resource(base))
+        if method == "GET" and path == "/.well-known/oauth-protected-resource/mcp/research":
+            return 200, jh, json.dumps(protected_resource(base, "/mcp/research"))
         if method == "GET" and path in ("/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"):
             return 200, jh, json.dumps(as_metadata(base))
         if method == "POST" and path == "/oauth/register":

@@ -24,7 +24,7 @@ def _write(out, name, rec, lines):
         f.write(f"\n## {name} — {time.strftime('%Y-%m-%d')}\n\n" + "".join(f"- {ln}\n" for ln in lines))
     common.say(f"written to {path} and {out}/HASHES.md. Publish them now:\n"
                f"  git add {out} && git commit -m 'Hashes: {name}' && git push\n"
-               "and add the commit link to Study facts (Public commits holding the lock and prompt hashes).")
+               "and record the commit link on the lock item of the Progress page.")
     return path
 
 

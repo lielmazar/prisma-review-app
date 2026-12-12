@@ -73,39 +73,44 @@ def now():
 
 # ---------------------------------------------------------------- settings
 SETTINGS = [
-    ("second_screener", "Second human screener", "text"),
     ("snapshot_release", "OpenAlex snapshot release used", "text"),
     ("pool_size", "Broad pool size (strategy 6)", "int"),
     ("cost_cap_usd", "Cost cap (US$)", "number"),
+    ("nominations_closed", "Nominations closed", "date"),
+    ("prompt_final", "Final screening prompt version", "text"),
     ("hashes_commit", "Public commits holding the lock and prompt hashes (links)", "text"),
     ("review_written", "Review section written from the frozen pipeline", "bool"),
     ("deposit_doi", "Data and code deposit DOI", "text"),
     ("submitted_date", "Submitted to the journal", "date"),
     ("paper_url", "Link to the paper draft", "url"),
 ]
+# The facts a researcher records on a work-plan item itself (the homepage offers them there).
+STEP_FACTS = {"cap": ["cost_cap_usd"], "nominate": ["nominations_closed"], "prompt": ["prompt_final"],
+              "lock": ["hashes_commit"], "freeze": ["hashes_commit"], "write": ["review_written"],
+              "deposit": ["deposit_doi"], "submit": ["submitted_date"], "search": ["snapshot_release"]}
 
 # ---------------------------------------------------------------- registries
 # field: (name, label, type, options-or-None, required)
 COLLECTIONS = {
     "nominations": {
-        "label": "Expert-nominated studies", "writer": "reviewer",
+        "label": "Expert-nominated studies", "writer": "researcher",
         "fields": [("doi", "DOI", "text", None, True), ("title", "Title", "text", None, True),
                    ("stage", "Value-chain stage", "choice", STAGES, True), ("reason", "Why it belongs", "longtext", None, False),
                    ("status", "Status", "choice", {"nominated": "Nominated", "added": "Added to known studies", "rejected": "Rejected"}, False)]},
     "search_runs": {
-        "label": "Search runs", "writer": "admin",
+        "label": "Search runs", "writer": "researcher",
         "fields": [("strategy", "Strategy", "choice", STRATEGIES, True), ("model", "Model (strategy 5 only)", "ref:models", None, False),
                    ("query", "Query or OQL text", "longtext", None, True), ("run_date", "Run date", "date", None, True),
                    ("snapshot", "Snapshot release", "text", None, False), ("n_records", "Records retrieved", "int", None, False),
                    ("rerun", "Re-run three months later", "bool", None, False), ("note", "Note", "longtext", None, False)]},
     "prompt_versions": {
-        "label": "Prompt versions", "writer": "admin",
+        "label": "Prompt versions", "writer": "researcher",
         "fields": [("kind", "What it is for", "choice", PROMPT_KINDS, False),
                    ("version", "Version", "text", None, True), ("text", "Prompt text", "longtext", None, True),
                    ("date", "Date", "date", None, True), ("dev_sensitivity", "Sensitivity on the development sample", "number", None, False),
                    ("frozen", "Frozen for the test runs", "bool", None, False), ("note", "What changed", "longtext", None, False)]},
     "models": {
-        "label": "Models", "writer": "admin",
+        "label": "Models", "writer": "researcher",
         "fields": [("name", "Model", "text", None, True), ("version_id", "Exact version identifier", "text", None, True),
                    ("kind", "Kind", "choice", {"proprietary": "Proprietary", "open": "Open weights", "embedding": "Embedding model (strategy 3)",
                                                          "baseline": "Non-AI baseline"}, True),
@@ -121,7 +126,7 @@ COLLECTIONS = {
                    ("settings", "Temperature, seed and other settings", "text", None, False),
                    ("rater", "Also rates the 254 domain reviews (model test)", "bool", None, False)]},
     "model_runs": {
-        "label": "Model runs", "writer": "admin",
+        "label": "Model runs", "writer": "researcher",
         "fields": [("strategy", "Strategy", "choice", STRATEGIES, True), ("model", "Model", "ref:models", None, True),
                    ("repeat", "Repeat", "choice", {"1": "1", "2": "2", "3": "3"}, True),
                    ("prompt_version", "Prompt version", "ref:prompt_versions", None, False),
@@ -130,19 +135,19 @@ COLLECTIONS = {
                    ("cost_usd", "Cost (US$)", "number", None, False), ("tokens_in", "Input tokens", "int", None, False),
                    ("tokens_out", "Output tokens", "int", None, False), ("note", "Note", "longtext", None, False)]},
     "claims": {
-        "label": "Synthesis claims checked", "writer": "reviewer",
+        "label": "Synthesis claims checked", "writer": "researcher",
         "fields": [("run", "Model run", "ref:model_runs", None, False), ("claim", "Claim", "longtext", None, True),
                    ("dois", "Cited DOIs", "text", None, False),
                    ("verdict", "Verdict", "choice", {"unchecked": "Not checked yet", "supported": "Supported",
                                                      "partly": "Partly supported", "unsupported": "Not supported"}, True),
                    ("note", "Note", "longtext", None, False)]},
     "decision_log": {
-        "label": "Decisions", "writer": "admin",
+        "label": "Decisions", "writer": "researcher",
         "fields": [("title", "Decision", "text", None, True), ("text", "What was decided", "longtext", None, True),
                    ("date", "Date", "date", None, True),
                    ("status", "Status", "choice", {"open": "Open", "adopted": "Adopted", "changed": "Changed", "superseded": "Superseded"}, True)]},
     "deviations": {
-        "label": "Deviations from the protocol", "writer": "admin",
+        "label": "Deviations from the protocol", "writer": "researcher",
         "fields": [("date", "Date", "date", None, True), ("change", "Change", "longtext", None, True),
                    ("reason", "Reason", "longtext", None, True), ("effect", "Expected effect on the results", "longtext", None, True),
                    ("record", "Where it is recorded (commit or link)", "text", None, False)]},
@@ -196,11 +201,10 @@ def _audit(store, user, what, obj):
     store.put_json(f"audit/study/{ts}-{user['sub']}-{what}.json", {"event": what, "by": user["email"], "ts": ts, **obj})
 
 
-def _need(user, writer):
-    if writer == "admin" and not user["admin"]:
-        raise StudyError(403, "admins only")
-    if writer == "reviewer" and not (user["admin"] or user["reviewer"]):
-        raise StudyError(403, "reviewers and admins only")
+def _need(user, writer=None):
+    """Every person on the study is a researcher with the same rights; the pipeline acts as one too."""
+    if not user.get("researcher"):
+        raise StudyError(403, "researchers only")
 
 
 def schema(store, user, **_):
@@ -236,8 +240,6 @@ def put_item(store, user, c, iid, body, **_):
         raise StudyError(404, "no such item")
     key = f"study/c/{c}/{iid}.json"
     old = store.get_json(key)
-    if old and spec["writer"] == "reviewer" and not user["admin"] and old.get("by") != user["email"]:
-        raise StudyError(403, "only its author or an admin can change this item")
     obj = _clean(spec["fields"], body or {}, store)
     names = {f[0] for f in spec["fields"]}
     for k, v in (old or {}).items():  # keep what the pipeline added (outputs, ID counts, synthesis flag)
@@ -257,7 +259,7 @@ def put_item(store, user, c, iid, body, **_):
 
 
 def put_search_ids(store, user, iid, body, **_):
-    _need(user, "admin")
+    _need(user)
     run = store.get_json(f"study/c/search_runs/{iid}.json") if ID_RE.match(iid) else None
     if run is None:
         raise StudyError(404, "no such search run")
@@ -273,7 +275,7 @@ def put_search_ids(store, user, iid, body, **_):
 def put_run_outputs(store, user, iid, body, **_):
     """Outputs of a model run: screening decisions on sample records (by queue record id),
     the works it finally included (OpenAlex IDs or DOIs), and extracted fields (by queue record id)."""
-    _need(user, "admin")
+    _need(user)
     run = store.get_json(f"study/c/model_runs/{iid}.json") if ID_RE.match(iid) else None
     if run is None:
         raise StudyError(404, "no such model run")
@@ -296,10 +298,14 @@ def get_settings(store, user, **_):
 
 
 def put_settings(store, user, body, **_):
-    _need(user, "admin")
+    _need(user)
     cur = store.get_json("study/settings.json", {})
     spec = [(n, l, t, None, False) for n, l, t in SETTINGS]
     new = _clean(spec, {**cur, **(body or {})}, store)
+    pf = new.get("prompt_final")
+    if pf and pf != cur.get("prompt_final") and not any(
+            (p.get("kind") or "screening") == "screening" and p.get("version") == pf for p in items(store, "prompt_versions")):
+        raise StudyError(400, f"no screening prompt version {pf}")
     store.put_json("study/settings.json", new)
     _audit(store, user, "settings", new)
     return new
@@ -380,7 +386,7 @@ def get_split(store, user, **_):
 def put_split(store, user, body, **_):
     """Half of each stage's confirmed reviews become seeds, half evaluation reviews (random, recorded seed).
     A stage with a single review keeps it for evaluation. Drawn once."""
-    _need(user, "admin")
+    _need(user)
     if store.get_json("study/split.json"):
         raise StudyError(409, "the split has already been drawn")
     try:
@@ -427,7 +433,7 @@ def labels_snapshot(store, queues):
 
 
 def put_lock(store, user, name, body, **_):
-    _need(user, "admin")
+    _need(user)
     if not re.match(r"^[a-z0-9-]{1,40}$", name):
         raise StudyError(404, "bad lock name")
     if store.get_json(f"study/locks/{name}.json"):
@@ -485,7 +491,7 @@ def truth_of(store, q):
 
 
 def outcomes(store, user, **_):
-    _need(user, "admin")
+    _need(user)
     models = {m["id"]: m for m in items(store, "models")}
     runs = [r for r in items(store, "model_runs")]
     outs = {r["id"]: store.get_json(f"study/c/model_runs/{r['id']}.out.json") or {} for r in runs}
@@ -603,8 +609,32 @@ def get_connectors(store, user=None, **_):
     return store.get_json("study/connectors.json") or {}
 
 
+def list_researchers(store):
+    """The people in the researchers group: from Cognito in AWS, from study/researchers.json elsewhere (tests, dev)."""
+    import os
+    pool = os.environ.get("USER_POOL_ID")
+    if not pool:
+        return store.get_json("study/researchers.json", [])
+    try:
+        import boto3
+        c = boto3.client("cognito-idp")
+        out, tok = [], None
+        while True:
+            kw = {"UserPoolId": pool, "GroupName": "researchers", "Limit": 60, **({"NextToken": tok} if tok else {})}
+            r = c.list_users_in_group(**kw)
+            for u in r["Users"]:
+                at = {a["Name"]: a["Value"] for a in u.get("Attributes", [])}
+                out.append({"email": at.get("email", u["Username"]), "status": u.get("UserStatus")})
+            tok = r.get("NextToken")
+            if not tok:
+                return sorted(out, key=lambda x: x["email"])
+    except Exception:  # noqa: BLE001 - the homepage must not fail on a directory lookup
+        return []
+
+
 def plan(store, user, **_):
     s = store.get_json("study/settings.json", {})
+    people = list_researchers(store)
     qp = {q: queue_progress(store, q) for q in REFERENCE_QUEUES}
     split = store.get_json("study/split.json")
     locks = list_locks(store, user)
@@ -652,12 +682,17 @@ def plan(store, user, **_):
     enrich, ft, ver = pstate("enrich"), pstate("fulltext"), pstate("verify")
     exports = [k for k in store.list_keys("study/exports/") if k.endswith(".json")]
     n_llm = max(len(llms), 2)
+    s6 = next((x for x in first if x["strategy"] == "s6"), None)
+    pool = s.get("pool_size") or (s6 or {}).get("n_ids")
+    final_prompt = next((p for p in scr_prompts if s.get("prompt_final") and p.get("version") == s.get("prompt_final")), None)
 
     prog = {
         "access": {"done": len(ok_conn), "total": max(len(conn.get("results") or {}), 4),
                    "detail": (", ".join(f"{k} {'ok' if v.get('ok') else 'failing'}" for k, v in (conn.get("results") or {}).items())
                               + f" (checked {conn.get('checked', '')[:10]})") if conn else "not checked yet: python -m pipeline check"},
-        "screener": flag(s.get("second_screener"), "not named yet"),
+        "screener": {"done": min(len(people), 2), "total": 2,
+                     "detail": ", ".join(p["email"] + (" (invited, not signed in yet)" if p.get("status") == "FORCE_CHANGE_PASSWORD" else "")
+                                         for p in people) or "no researchers yet"},
         "models": {"done": len({m["kind"] for m in llms}), "total": 2,
                    "detail": ", ".join(f"{m['name']} {m['version_id']}" for m in llms) or "none chosen"},
         "domain": qstep(DOMAIN_Q, "reviews"),
@@ -668,14 +703,15 @@ def plan(store, user, **_):
         "cited": {"done": int(bool(qp[KNOWN_Q]["records"])), "total": 1,
                   "detail": f"{qp[KNOWN_Q]['records']} works loaded" if qp[KNOWN_Q]["records"] else "not fetched yet"},
         "known": qstep(KNOWN_Q, "works"),
-        "nominate": {"done": sum(1 for n in noms if n.get("status") == "added"), "total": 0,
-                     "detail": f"{len(noms)} nominated, {sum(1 for n in noms if n.get('status') == 'added')} added"},
+        "nominate": {"done": int(bool(s.get("nominations_closed"))), "total": 1, "started": bool(noms),
+                     "detail": f"{len(noms)} nominated, {sum(1 for n in noms if n.get('status') == 'added')} added"
+                               + (f" · closed {s['nominations_closed']}" if s.get("nominations_closed") else " · open")},
         "queries": {"done": sum(1 for k in ("query_s1", "query_s2", "query_s6") if kinds[k]), "total": 3,
                     "detail": ", ".join(f"{PROMPT_KINDS[k]}: {kinds[k]} version(s)" for k in ("query_s1", "query_s2", "query_s6") if kinds[k]) or "none pushed yet"},
         "search": {"done": len(by_strat & {"s1", "s2", "s4", "s6"}), "total": 4,
                    "detail": ", ".join(f"{STRATEGIES[x['strategy']].split('. ')[1]}: {x['n_ids']:,}" for x in first if x["strategy"] in ("s1", "s2", "s4", "s6")) or "none run yet"},
-        "cap": {"done": int(bool(s.get("pool_size"))) + int(bool(s.get("cost_cap_usd"))), "total": 2,
-                "detail": f"pool {s.get('pool_size') or '—'} · cap US${s.get('cost_cap_usd') or '—'}"},
+        "cap": {"done": int(bool(pool)) + int(bool(s.get("cost_cap_usd"))), "total": 2,
+                "detail": f"pool {f'{pool:,}' if pool else '— (after strategy 6 runs)'} · cap US${s.get('cost_cap_usd') or '—'}"},
         "llm-query": {"done": len(s5_models & llm_ids), "total": n_llm, "detail": f"{len(s5_models & llm_ids)} of {n_llm} models"},
         "semantic": {"done": int("s3" in by_strat), "total": 1,
                      "detail": next((f"{x['n_ids']:,} records" for x in first if x["strategy"] == "s3"), "not run yet")},
@@ -686,21 +722,22 @@ def plan(store, user, **_):
                     "detail": f"test {qp[TEST_Q]['records']}, development {qp[DEV_Q]['records']}"},
         "dev": qstep(DEV_Q, "records"),
         "test": qstep(TEST_Q, "records"),
-        "prompt": {"done": int(any(p.get("dev_sensitivity") is not None for p in scr_prompts)), "total": 1,
+        "prompt": {"done": int(bool(final_prompt)), "total": 1,
                    "started": bool(ref_lock) and any(p.get("dev_sensitivity") is not None or p.get("version") != "v1" for p in scr_prompts),
                    "detail": ("drafts wait for the lock; " if not ref_lock else "") + f"{len(scr_prompts)} screening prompt version(s)" + (
                        f"; best sensitivity on the development sample {max(p['dev_sensitivity'] for p in scr_prompts if p.get('dev_sensitivity') is not None):.2f}"
-                       if any(p.get("dev_sensitivity") is not None for p in scr_prompts) else "")},
+                       if any(p.get("dev_sensitivity") is not None for p in scr_prompts) else "")
+                     + (f"; final version {final_prompt['version']}" if final_prompt else "; record the final version here when development is finished")},
         "lock": {"done": int(bool(ref_lock)), "total": 1,
                  "detail": f"reference labels SHA-256 {ref_lock['sha256'][:12]}… on {ref_lock['locked'][:10]}" if ref_lock else "not locked"},
         "freeze": {"done": int(bool(frozen)) + int(bool(s.get("hashes_commit"))), "total": 2,
                    "detail": " · ".join([f"screening prompt {frozen[-1]['version']} frozen ({frozen[-1]['sha256'][:12]}…)" if frozen else "prompts not frozen",
-                                         "hashes published" if s.get("hashes_commit") else "hash commit not recorded in Study facts"])},
+                                         "hashes published" if s.get("hashes_commit") else "public commit of the hashes not recorded yet"])},
         "extract-ref": qstep(EXTRACT_Q, "studies"),
         "screen": {"done": len(scr_runs), "total": 36,
                    "detail": f"{len(scr_runs)} of 36 runs done, {sum(r.get('status') == 'running' for r in runs)} running"},
         "baselines": {"done": len(base_done), "total": 2, "detail": f"{len(base_done)} of 2"},
-        "fulltext": {"done": ft.get("got", 0), "total": ft.get("wanted", 0),
+        "fulltext": {"done": ft.get("got", 0), "total": ft.get("wanted", 0), "status": "done" if ft.get("finished") else None,
                      "detail": (f"{ft.get('got', 0):,} of {ft.get('wanted', 0):,} full texts; routes: "
                                 + ", ".join(f"{k} {v}" for k, v in (ft.get("routes") or {}).items())) if ft else "not run yet"},
         "ft-extract": {"done": len(with_extr), "total": 36, "detail": f"{len(with_extr)} of 36 runs screened on full text"},
@@ -720,7 +757,7 @@ def plan(store, user, **_):
         from . import plan_spec
     except ImportError:
         import plan_spec
-    spec = plan_spec.with_costs(s.get("pool_size"))
+    spec = plan_spec.with_costs(pool)
     last_job = {}
     spent = Counter()
     for j in jobs:
@@ -733,6 +770,9 @@ def plan(store, user, **_):
         status = p.get("status") or (("ongoing" if p["done"] else "not started") if p["total"] == 0 else _st(p["done"], p["total"], p.get("started")))
         j = last_job.get(x["id"])
         out.append({**x, "done": p["done"], "total": p["total"], "status": status, "detail": p["detail"],
+                    "facts": [{"name": n, "label": next(l for nn, l, t in SETTINGS if nn == n),
+                               "type": next(t for nn, l, t in SETTINGS if nn == n), "value": s.get(n)}
+                              for n in STEP_FACTS.get(x["id"], [])],
                     "spent_usd": round(spent[x["id"]], 2) if spent[x["id"]] else None,
                     "last_job": {k: j.get(k) for k in ("command", "started", "finished", "status", "summary")} if j else None})
     counted = [x for x in out if x["id"] != "nominate"]  # an ongoing log, not a step
@@ -749,7 +789,8 @@ def plan(store, user, **_):
             "cost_total": spec["cost_total"], "spent_usd": round(sum(spent.values()), 2),
             "cost_cap_usd": s.get("cost_cap_usd"), "assumptions": spec["assumptions"],
             "done_steps": sum(x["status"] == "done" for x in counted), "counted_steps": len(counted),
-            "paper": paper, "settings": s, "queues": qp, "connectors": conn, "updated": now()}
+            "paper": paper, "settings": s, "pool": pool, "researchers": people, "queues": qp, "connectors": conn,
+            "prompt_versions": [p["version"] for p in scr_prompts], "updated": now()}
 
 
 ROUTES = [

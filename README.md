@@ -1,29 +1,34 @@
 # PRISMA review app
 
-A lean web app for the human decisions in the LLM-guided PRISMA review of ML/AI in sustainable
-hydrocarbon fuels research (RSER paper): blind screening by two or more reviewers,
-reconciliation, agreement statistics and CSV export.
+A lean web app for the LLM-guided PRISMA review of ML/AI in sustainable hydrocarbon fuels research (RSER paper):
+the work plan and its progress, the research protocol, blind screening by two researchers per record,
+reconciliation, agreement statistics and CSV export, study records, outcomes, and the pipeline that runs
+each scripted step by itself as soon as what it waits for is done.
 
 ```
 Browser ──► CloudFront ──► S3 (web/: static HTML, JS, CSS)
    │
    └─ Bearer ID token ──► API Gateway (HTTP API, Cognito JWT authorizer) ──► Lambda (backend/) ──► S3 data bucket
-Sign-in: Cognito hosted UI, invited users only (groups: reviewers, admins)
+Sign-in: Cognito hosted UI, invited users only (group: researchers; AI rater accounts: ai-raters)
+EventBridge (every 5 min, and when a build ends) ──► Lambda: auto.tick ──► CodeBuild: python -m pipeline <step>
 ```
 
 ## Blinding
 
 The backend, not the browser, enforces it:
 
-- a reviewer receives only a record's title, abstract, year, venue, type and link, and their own decision;
-- other reviewers' decisions are returned only to admins, and only for records that have all required
-  human decisions and that the admin (if also a reviewer) has already screened;
+- every person is a researcher with the same rights; there are no admin or reviewer roles;
+- a researcher screening receives only a record's title, abstract, year, venue, type and link, and their own decision;
+- each record is screened by the first `reviewers_required` researchers (two) who decide it; after that it is no longer
+  offered to anyone, and a further person's decision is refused;
+- other people's decisions are shown (reconciliation, agreement, export) only for records that already have all their
+  human decisions, so nobody sees them while they could still screen that record;
 - AI raters are accounts in the `ai-raters` group that rate through the MCP endpoint, stored with ids
   starting `ai-`: their ratings stay hidden like any reviewer's, appear at reconciliation and in the
   agreement statistics, and never count towards `reviewers_required`, which counts humans only. An AI
   rater sees only the manual, one record at a time (no DOI or link) and its own progress;
 - records are shown in a fixed random order, so the draft grouping cannot leak through order;
-- once an admin saves a final decision the record is locked for reviewers.
+- once a researcher saves the reconciled decision, the record is closed to further decisions.
 
 ## Data layout (data bucket, versioned and retained)
 
@@ -60,8 +65,8 @@ The Cognito domain prefix defaults to `prisma-review-<account id>`; pass
 Then invite people and load a queue:
 
 ```bash
-scripts/add_user.sh you@example.org reviewers admins
-scripts/add_user.sh second.screener@example.org reviewers
+scripts/add_user.sh you@example.org          # a researcher; Cognito e-mails the app address and a temporary password
+scripts/add_user.sh colleague@example.org
 python scripts/load_queue.py <path>/review_app_data/queues/domain-reviews --config queues/domain-reviews/queue.json
 python scripts/load_guide.py guides/domain-reviews/guide.json domain-reviews
 python scripts/load_rater.py guides/domain-reviews/rater.json domain-reviews
@@ -107,7 +112,7 @@ Then add the `McpUrl` stack output as a custom connector, sign in with the rater
 ### The study layer: research progress, study records and outcomes
 
 The homepage is the work plan as a timeline with no dates (`backend/plan_spec.py` is its single source, read by the
-homepage, the slide deck and the pipeline): 32 work items in seven phases, each marked **Human**, **Script** or **AI**,
+homepage, the slide deck and the pipeline): 34 work items in seven phases, each marked **Human**, **Script** or **AI**,
 placed by what it waits for so that items in one column can run in parallel, the critical path outlined, and each
 bar filled as far as the stored decisions, study records and pipeline job log say it has got. AI items carry a cost
 estimate (`backend/costs.py`: list prices and token assumptions; it follows the pool size once recorded) and what has
@@ -122,17 +127,32 @@ and the paper sections it feeds. The page shows counts only, never anyone's deci
   fetches metadata from OpenAlex; load them with `scripts/load_queue.py`.
 - **Study records** (`#/study`): search runs (with the retrieved work IDs), models, prompt versions (hashed; frozen ones
   cannot change), model runs (with their outputs), expert nominations, checked synthesis claims, decisions and deviations.
-  Admins edit them; reviewers add nominations and claims. Every change is written to `audit/study/`.
+  Any researcher adds and edits them; the author stays recorded. Every change is written to `audit/study/`.
 - **Split and lock**: the seed/evaluation split of the confirmed reviews is drawn once, with a recorded seed, after all
   candidates are reconciled. Locking the reference set hashes the reconciled labels of the five reference queues, the split
   and the nominations (SHA-256), keeps that snapshot in `study/locks-data/`, and refuses any further human decision in
   those queues.
-- **Outcomes** (`#/outcomes`, admins): sensitivity, specificity, precision, MCC and cost-weighted MCC of each run on the
+- **Outcomes** (`#/outcomes`): sensitivity, specificity, precision, MCC and cost-weighted MCC of each run on the
   test sample; Fleiss' kappa, changed decisions and Jaccard overlap across repeats; recall against the known studies per
   stage, for each search and each run; the AI raters' agreement with the reconciled decisions on the domain reviews;
   field-level extraction accuracy; share of synthesis claims supported. Proportions carry Wilson 95% intervals.
-- **Study facts** (homepage button, admins): second screener, pool size and cost cap, snapshot release, the public commit
-  holding the lock and prompt hashes, deposit DOI, submission date and the link to the paper draft. `scripts/seed_study.py` writes the decisions taken so far.
+- **Facts recorded on a work item**: the few things people decide are entered on the item itself (click its row): the
+  cost cap, nominations closed, the final screening prompt version, the public commit of the hashes, review written,
+  deposit DOI, submission date. The pool size comes from strategy 6; the researchers are listed from Cognito.
+  `scripts/seed_study.py` writes the decisions taken so far and the link to the paper draft.
+- **Protocol** (`#/protocol`): the research protocol as versioned Markdown. Every save is a new version with author, note
+  and SHA-256, made from a named base version (a stale save is refused). After the reference lock, a change also needs a
+  reason and an expected effect and is entered in Deviations from the protocol. Researchers can edit it from Claude or
+  another chat app through the researchers' MCP endpoint, `<ApiUrl>/mcp/research` (tools: get_protocol,
+  list_protocol_versions, get_protocol_version, update_protocol, get_progress); it accepts researcher accounts only,
+  and AI rater accounts cannot reach it.
+- **Automatic runs** (`backend/auto.py`): every five minutes, and as soon as a pipeline build ends, the API Lambda works out
+  which pipeline commands are due and starts each as a build of the `Pipeline` CodeBuild project (`python -m pipeline …`
+  on a copy of this repository, keys from Secrets Manager, Bedrock through IAM). A command is due when everything its work
+  item waits for is done and its own result is missing; AI commands also wait for the cost cap. At most three builds run
+  at once; a failure is retried after 30 minutes, three times, then waits for **Run now** on the item. Hash files,
+  exports and the deposit bundle are copied to `study/artifacts/<item>/` (Files, on the item). People's steps, the AI
+  raters' ratings, prompt development, the public commits and the Zenodo upload stay manual.
 
 ### Design aid
 
@@ -158,12 +178,12 @@ python -m pytest
   decision and primary stage; `1`–`7` then tag other stages covered. Enter saves and moves to your next
   undecided record; ← goes back; Ctrl+Enter saves from the note box. **Decide without the tree** switches
   to `i` / `e` / `u` and a primary-stage menu.
-- **Reconcile** (admins): disagreements first, with each rater's tree path; "Finalise full agreements" closes
+- **Reconcile**: disagreements first, with each rater's tree path; "Finalise full agreements" closes
   records where all human reviewers chose the same decision, primary stage and other stages.
-- **Agreement** (admins): Cohen's κ for every pair of raters, Claude included (approximate 95% CI), percent
+- **Agreement**: Cohen's κ for every pair of raters, Claude included (approximate 95% CI), percent
   agreement with Wilson interval, Fleiss' κ for the human reviewers and for all raters, and κ per tree
   question and for the primary stage.
-- **Export CSV** (admins): every record with each rater's decision, stages and tree path (Claude included)
+- **Export CSV**: every record with each rater's decision, stages and tree path (Claude included)
   and the final decision.
 
 ## The pipeline: every scripted and AI step
@@ -171,7 +191,8 @@ python -m pytest
 `pipeline/` holds one command per Script or AI item of the work plan, run from the repository root in AWS CloudShell
 (or anywhere with AWS credentials for the stack). Standard library plus boto3; `pip install --user pypdf` lets the
 full-text step extract text from PDFs. Every command writes itself to the job log (`study/jobs/`), which the homepage
-reads, and paid model steps stop before passing the cost cap in Study facts.
+reads, and paid model steps stop before passing the cost cap. The app starts these commands by itself (Automatic
+runs, above); run one by hand only to repeat or test it.
 
 ```bash
 python -m pipeline check                              # connectors: OpenAlex, Crossref, Semantic Scholar, every model

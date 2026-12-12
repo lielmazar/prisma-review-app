@@ -151,3 +151,20 @@ main:has(.gantt) { max-width: 1240px; }
 .gdetail { font-size: .85rem; margin: .1rem 0 .6rem 1.4rem; padding: .5rem .7rem; border-left: 3px solid var(--line); background: var(--bg); border-radius: 0 4px 4px 0; }
 .gdetail code { font-size: .8rem; }
 @media (max-width: 760px) { .grow { grid-template-columns: 1fr; } }
+
+/* automatic runs, step facts, protocol */
+.autotag { font-size: .68rem; margin-left: .35rem; padding: .02rem .35rem; border-radius: 3px; border: 1px solid var(--script); color: var(--script); white-space: nowrap; }
+.autotag.running { background: var(--script); color: #fff; }
+.autotag.failed { border-color: var(--exc); color: var(--exc); }
+.autobox { margin-top: .35rem; }
+.autorow { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .25rem; }
+.tag.auto-done { color: var(--inc); } .tag.auto-failed { background: var(--exc); color: #fff; } .tag.auto-running { background: var(--script); color: #fff; }
+button.small { padding: .15rem .5rem; font-size: .8rem; }
+form.facts { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .45rem; }
+form.facts input, form.facts select { max-width: 18rem; }
+.protocol { line-height: 1.55; }
+.protocol h1 { font-size: 1.5rem; } .protocol h2 { font-size: 1.2rem; margin-top: 1.4rem; } .protocol h3 { font-size: 1.05rem; }
+.protocol table { border-collapse: collapse; margin: .6rem 0; }
+.protocol th, .protocol td { border-bottom: 1px solid var(--line); padding: .25rem .5rem; text-align: left; vertical-align: top; font-size: .9rem; }
+.protocol code { font-size: .85rem; background: var(--chip); padding: 0 .2rem; border-radius: 3px; }
+textarea.protocol-edit { width: 100%; min-height: 60vh; font: .9rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }

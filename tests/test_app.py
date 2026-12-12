@@ -13,8 +13,8 @@ CFG = {
 }
 RECS = [{"id": f"r{i}", "title": f"T{i}", "abstract": "a", "draft": {"decision": "include", "stage": "TC"}}
         for i in range(4)]
-A = {"sub": "a", "email": "a@x", "admin": True, "reviewer": True}
-B = {"sub": "b", "email": "b@x", "admin": False, "reviewer": True}
+A = {"sub": "a", "email": "a@x", "researcher": True}
+B = {"sub": "b", "email": "b@x", "researcher": True}
 
 
 @pytest.fixture
@@ -52,20 +52,28 @@ def test_stage_required_for_include(store):
     assert e.value.status == 400
 
 
-def test_reviewer_cannot_reconcile(store):
+def test_non_researcher_refused(store):
     with pytest.raises(app.HttpError) as e:
-        call(store, B, "GET", "/api/queues/q1/reconcile")
+        call(store, {"sub": "n", "email": "n@x"}, "GET", "/api/queues/q1/reconcile")
     assert e.value.status == 403
 
 
-def test_admin_blind_until_own_decision(store):
+def test_blind_until_record_has_its_screeners(store):
+    C = {"sub": "c", "email": "c@x", "researcher": True}
     decide(store, B, "r0", "include")
-    # only one decision: nothing to reconcile
+    # only one decision: nobody sees it, not even a researcher who will not screen it
     assert call(store, A, "GET", "/api/queues/q1/reconcile", {"filter": "all"})["items"] == []
+    assert call(store, C, "GET", "/api/queues/q1/reconcile", {"filter": "all"})["items"] == []
     decide(store, A, "r0", "exclude", ())
-    items = call(store, A, "GET", "/api/queues/q1/reconcile")["items"]
+    items = call(store, C, "GET", "/api/queues/q1/reconcile")["items"]
     assert [i["record"]["id"] for i in items] == ["r0"] and items[0]["status"] == "disagree"
     assert "draft" not in items[0]
+    # the record has its two screeners: no longer offered to a third, and a third decision is refused
+    assert call(store, C, "GET", "/api/queues/q1/next")["record"]["id"] != "r0"
+    with pytest.raises(app.HttpError) as e:
+        decide(store, C, "r0", "include")
+    assert e.value.status == 409
+    decide(store, A, "r0", "include")  # a screener may still change their own decision
 
 
 def test_final_locks_record(store):
@@ -118,9 +126,11 @@ def test_fleiss_perfect():
 def test_lambda_handler_claims(store, monkeypatch):
     monkeypatch.setattr(app, "_store", store)
     ev = {"rawPath": "/api/me", "requestContext": {"http": {"method": "GET"},
-          "authorizer": {"jwt": {"claims": {"sub": "x", "email": "x@y", "cognito:groups": "[admins reviewers]"}}}}}
+          "authorizer": {"jwt": {"claims": {"sub": "x", "email": "x@y", "cognito:groups": "[researchers]"}}}}}
     r = app.handler(ev, None)
-    assert r["statusCode"] == 200 and '"admin": true' in r["body"]
+    assert r["statusCode"] == 200 and '"researcher": true' in r["body"]
+    ev["requestContext"]["authorizer"]["jwt"]["claims"]["cognito:groups"] = "[admins reviewers]"
+    assert app.handler(ev, None)["statusCode"] == 403
 
 
 def test_guide_returned_with_queue(store):
@@ -477,7 +487,7 @@ def test_access_token_verification(oenv):
     with pytest.raises(oauth.AuthError):
         oauth.verify(tampered, fetch=lambda url: jwks)
     oauth._JWKS.clear()
-    tok2, jwks2 = _make_token({**good, "cognito:groups": ["reviewers", "admins"]}, kid="k2")
+    tok2, jwks2 = _make_token({**good, "cognito:groups": ["researchers"]}, kid="k2")
     with pytest.raises(oauth.AuthError) as e:
         oauth.verify(tok2, fetch=lambda url: jwks2)
     assert e.value.status == 403

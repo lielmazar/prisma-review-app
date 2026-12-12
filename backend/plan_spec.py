@@ -23,8 +23,8 @@ PHASES = ["Set-up", "Reference set", "Searches and samples", "Lock and prompt", 
 ITEMS = [
     ("access", "Set-up", "Turn on model access and store the API keys", ["human"], 1, [],
      "AWS console: Bedrock model access; Secrets Manager (prisma-review/*). Then: python -m pipeline check", ["3.6"], None),
-    ("screener", "Set-up", "Name the second human screener", ["human"], 1, [],
-     "Progress page: Study facts", ["Title page", "CRediT"], None),
+    ("screener", "Set-up", "Add the researchers to the app (two screen each record)", ["human"], 1, [],
+     "scripts/add_user.sh <email> (in CloudShell); Cognito e-mails each person a temporary password", ["Title page", "CRediT"], None),
     ("models", "Set-up", "Choose the two models and record their exact versions", ["human"], 1, [],
      "Study records: Models", ["3.6"], None),
 
@@ -39,14 +39,14 @@ ITEMS = [
     ("known", "Reference set", "Two people screen the cited works (the known studies)", ["human"], 2, ["cited"],
      "Screening: Known studies", ["4.1", "4.3"], None),
     ("nominate", "Reference set", "Nominate known studies for stages with fewer than 20", ["human"], 2, ["split"],
-     "Study records: Nominations", ["4.1"], None),
+     "Study records: Nominations; close nominations on this item when every thin stage has had its turn", ["4.1"], None),
 
     ("queries", "Searches and samples", "Write the Boolean, keyword-topic and broad-filter queries on the seed reviews", ["human"], 2, ["split"],
      "prompts/queries/*.txt, then: python -m pipeline prompt push", ["3.3"], None),
     ("search", "Searches and samples", "Run the database searches: strategies 1, 2, 4 and 6", ["script"], 1, ["queries", "access"],
      "python -m pipeline search --strategy s1 (s2, s4, s6)", ["3.3", "4.1"], None),
     ("cap", "Searches and samples", "Set the cost cap from the size of the broad pool", ["human"], 1, ["search"],
-     "Progress page: Study facts (pool size, cost cap)", ["3.6"], None),
+     "Record the cost cap on this item; the pool size comes from strategy 6", ["3.6"], None),
     ("llm-query", "Searches and samples", "Each model writes its own query (strategy 5)", ["ai"], 1, ["models", "split"],
      "python -m pipeline search --strategy s5 --model <id>", ["3.3"], "query"),
     ("semantic", "Searches and samples", "Embed and rank the pool (strategy 3)", ["ai"], 2, ["search"],
@@ -61,11 +61,11 @@ ITEMS = [
      "Screening: Test sample", ["4.1", "4.4"], None),
 
     ("lock", "Lock and prompt", "Lock the human reference set and publish its hash", ["script"], 1,
-     ["known", "test", "dev", "nominate"], "python -m pipeline lock (then commit hashes/ to the public GitHub repository)", ["3.4"], None),
+     ["known", "test", "dev", "nominate"], "python -m pipeline lock; then commit the hash file (Files, on this item) to the public GitHub repository and record the commit here", ["3.4"], None),
     ("prompt", "Lock and prompt", "Develop the screening prompt on the development sample", ["ai", "human"], 2, ["lock", "models"],
-     "prompts/screening.md; python -m pipeline screen --sample dev-sample; read the misses; revise", ["3.6"], "prompt"),
+     "prompts/screening.md; python -m pipeline screen --sample dev-sample; read the misses; revise; record the final version on this item", ["3.6"], "prompt"),
     ("freeze", "Lock and prompt", "Freeze the prompts and publish their hashes", ["script"], 1, ["prompt"],
-     "python -m pipeline freeze (then commit hashes/ to the public GitHub repository)", ["3.6"], None),
+     "python -m pipeline freeze; then commit the hash file (Files, on this item) to the public GitHub repository and record the commit here", ["3.6"], None),
     ("extract-ref", "Lock and prompt", "Draw 50 included studies; two people extract them; lock their labels", ["script", "human"], 2, ["test"],
      "python -m pipeline extraction-sample; Screening: Extraction reference; python -m pipeline lock --name extraction --queues extraction-reference",
      ["4.4"], None),
@@ -88,18 +88,21 @@ ITEMS = [
     ("claims", "Evaluation", "Check the sampled claims against their sources", ["human"], 2, ["verify"],
      "Study records: Synthesis claims", ["4.4"], None),
     ("write", "Evaluation", "Write the review and the discussion", ["human"], 3, ["synthesis"],
-     "The paper draft (link on the Progress page)", ["5", "6", "7"], None),
+     "The paper draft (link at the top of the Progress page); tick it on this item when done", ["5", "6", "7"], None),
     ("outcomes", "Evaluation", "Compute the outcomes with bootstrap intervals and export the tables", ["script"], 1,
      ["claims", "rerun", "baselines", "extract-ref", "ai-rating"], "python -m pipeline export (Outcomes page shows them live)",
      ["4.2", "4.3", "4.4", "4.5"], None),
 
     ("deposit", "Reporting", "Build the deposit bundle and deposit it on Zenodo", ["script", "human"], 1, ["outcomes", "write"],
-     "python -m pipeline deposit; upload the zip to Zenodo; record its DOI in Study facts", ["Data availability"], None),
+     "python -m pipeline deposit; download the zip (Files, on this item), upload it to Zenodo and record its DOI here", ["Data availability"], None),
     ("submit", "Reporting", "Submit to Renewable and Sustainable Energy Reviews", ["human"], 1, ["deposit"],
-     "Journal submission system; record the date in Study facts", ["—"], None),
+     "Journal submission system; record the date on this item", ["—"], None),
 ]
 
 ITEM_IDS = [i[0] for i in ITEMS]
+# Items whose pipeline commands start by themselves when what they wait for is done (backend/auto.py).
+AUTO_ITEMS = {"access", "split", "cited", "search", "llm-query", "semantic", "enrich", "samples", "lock", "freeze",
+              "extract-ref", "screen", "baselines", "fulltext", "ft-extract", "synthesis", "rerun", "verify", "outcomes", "deposit"}
 
 
 def layout():
@@ -112,7 +115,7 @@ def layout():
         start = max((end[a] for a in after), default=0)
         end[iid] = start + size
         out.append({"id": iid, "phase": phase, "title": title, "actors": actors, "start": start, "end": start + size,
-                    "after": after, "how": how, "paper": paper, "cost_key": cost})
+                    "after": after, "how": how, "paper": paper, "cost_key": cost, "auto": iid in AUTO_ITEMS})
     return out
 
 

@@ -12,7 +12,7 @@ sys.path.insert(0, ROOT)
 from backend import study  # noqa: E402
 from backend.store import LocalStore, S3Store  # noqa: E402
 
-USER = {"sub": "pipeline", "email": "pipeline", "admin": True, "reviewer": True}
+USER = {"sub": "pipeline", "email": "pipeline", "researcher": True}
 
 
 def bucket_from_stack(stack):
@@ -139,10 +139,10 @@ def check_cap(store, estimate_usd, what):
     used = spent(store)
     say(f"{what}: estimated US${estimate_usd:,.2f}; spent so far US${used:,.2f}; cap {('US$%s' % f'{cap:,.0f}') if cap else 'not set'}")
     if cap is None:
-        sys.exit("set the cost cap in Study facts before any paid model run")
+        sys.exit("set the cost cap (Progress page, the cost-cap item) before any paid model run")
     if used + estimate_usd > cap:
         sys.exit(f"stopped: this would pass the cost cap (US${used + estimate_usd:,.2f} > US${cap:,.2f}). "
-                 "Raise the cap in Study facts if that is the decision, and log it as a deviation.")
+                 "Raise the cap on the Progress page if that is the decision, and log it as a deviation.")
 
 
 # ---------------------------------------------------------------- record store

@@ -128,9 +128,9 @@ def test_whole_pipeline(env):
         store.put_json(f"queues/domain-reviews/final/dr-{i:03d}.json", {"decision": "include", "fields": {"primary": ["PROP", "USE"][i % 2]}, "note": ""})
     for q in ("known-items", "test-sample", "dev-sample", "extraction-reference"):
         store.put_json(f"queues/{q}/queue.json", json.load(open(os.path.join(ROOT, "queues", q, "queue.json"))))
-    study.put_split(store, {"sub": "a", "email": "a@x", "admin": True, "reviewer": True}, {"seed": 1})
+    study.put_split(store, {"sub": "a", "email": "a@x", "researcher": True}, {"seed": 1})
     store.put_json("study/settings.json", {"cost_cap_usd": 50})
-    user = {"sub": "a", "email": "a@x", "admin": True, "reviewer": True}
+    user = {"sub": "a", "email": "a@x", "researcher": True}
     for mid, kind, batch in (("m-prop", "proprietary", True), ("m-open", "open", False), ("embedding", "embedding", False)):
         study.put_item(store, user, "models", mid, {"name": mid, "version_id": f"sim-{mid}", "kind": kind, "api": "fake",
                                                     "batch": batch, "price_in": 1, "price_out": 5, "price_cache": 0.1})
@@ -174,6 +174,9 @@ def test_whole_pipeline(env):
     assert sv["dev_sensitivity"] is not None
     with pytest.raises(SystemExit):  # the model runs need a frozen prompt
         run("screen", "--local", data, "--model", "m-prop", "--repeat", "1")
+    with pytest.raises(study.StudyError):  # the final version must be one that exists
+        study.put_settings(store, user, {"prompt_final": "v99"})
+    study.put_settings(store, user, {"prompt_final": sv["version"]})
     run("freeze", "--local", data, "--out", "hashes")
     assert all(p.get("frozen") for p in study.items(store, "prompt_versions"))
     assert "Prompt screening" in open("hashes/HASHES.md").read()
@@ -236,7 +239,7 @@ def test_whole_pipeline(env):
 
 def test_cost_cap_stops_a_paid_run(env):
     store, data, prompts = env
-    user = {"sub": "a", "email": "a@x", "admin": True, "reviewer": True}
+    user = {"sub": "a", "email": "a@x", "researcher": True}
     study.put_item(store, user, "models", "pricey", {"name": "pricey", "version_id": "x", "kind": "proprietary", "api": "anthropic",
                                                      "price_in": 1000, "price_out": 1000})
     store.put_json("queues/dev-sample/records.json", [{"id": "ds-1", "title": "t", "abstract": "a"}])

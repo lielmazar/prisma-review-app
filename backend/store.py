@@ -127,6 +127,9 @@ class S3Store:
         with ThreadPoolExecutor(max_workers=32) as ex:
             return dict(zip(keys, ex.map(self.get_json, keys)))
 
+    def presign(self, key, seconds=3600):
+        return self.s3.generate_presigned_url("get_object", Params={"Bucket": self.bucket, "Key": key}, ExpiresIn=seconds)
+
 
 def from_env():
     if os.environ.get("DATA_BUCKET"):

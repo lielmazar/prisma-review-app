@@ -16,12 +16,30 @@ function barStyle(actors) {
   return `background:repeating-linear-gradient(135deg,var(--${a}) 0 7px,var(--${b}) 7px 14px)`;
 }
 
+const AUTO_LABEL = { done: "done", running: "running", waiting: "waiting", due: "due", failed: "failed", succeeded: "ran" };
+function factInput(f, p) {
+  const id = `fact_${f.name}`;
+  if (f.type === "bool") return `<label class="check"><input type="checkbox" id="${id}" ${f.value ? "checked" : ""}> ${esc(f.label)}</label>`;
+  if (f.name === "prompt_final") return `<label for="${id}">${esc(f.label)}</label> <select id="${id}"><option value=""></option>${
+    p.prompt_versions.map((v) => `<option ${v === f.value ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
+  const t = { date: "date", int: "number", number: "number", url: "url" }[f.type] || "text";
+  return `<label for="${id}">${esc(f.label)}</label> <input id="${id}" type="${t}" ${f.type === "number" ? 'step="any"' : ""} value="${esc(f.value ?? "")}">`;
+}
+
 async function viewHome() {
-  const [p, qs] = await Promise.all([api("GET", "/api/study/plan"), api("GET", "/api/queues")]);
+  const [p, qs, au] = await Promise.all([api("GET", "/api/study/plan"), api("GET", "/api/queues"), api("GET", "/api/auto").catch(() => ({ tasks: [] }))]);
+  const autoBy = {};
+  (au.tasks || []).forEach((t) => (autoBy[t.item] = autoBy[t.item] || []).push(t));
+  const autoTag = (s) => {
+    if (!s.auto) return "";
+    const ts = autoBy[s.id] || [];
+    const st = ts.some((t) => t.state === "running") ? "running" : ts.some((t) => t.state === "failed") ? "failed" : "";
+    return `<span class="autotag ${st}" title="Starts by itself when what it waits for is done">auto${st ? ` · ${st}` : ""}</span>`;
+  };
   const next = p.steps.filter((s) => s.status === "in progress").concat(
     p.steps.filter((s) => s.status === "not started" && s.after.every((a) => p.steps.find((x) => x.id === a).status === "done"))).slice(0, 4);
   const ready = p.paper.filter((x) => x.ready).length;
-  const mine = qs.filter((q) => q.total && q.mine_done < q.total && !q.locked);
+  const mine = qs.filter((q) => q.total && q.open_to_me && !q.locked);
   const byId = Object.fromEntries(p.steps.map((s) => [s.id, s]));
   const crit = new Set(p.critical_path);
   const W = (n) => `${(100 * n) / p.columns}%`;
@@ -29,7 +47,7 @@ async function viewHome() {
     <div class="grow ${crit.has(s.id) ? "crit" : ""}" data-id="${esc(s.id)}" tabindex="0" role="button" aria-expanded="false">
       <div class="glabel"><span class="dot ${s.status.replace(" ", "-")}" title="${esc(STATUS_LABEL[s.status])}"></span>
         <span class="gtitle">${esc(s.title)}</span>
-        <span class="actors">${s.actors.map((a) => `<span class="actor ${a}">${ACTOR[a]}</span>`).join("")}</span></div>
+        <span class="actors">${s.actors.map((a) => `<span class="actor ${a}">${ACTOR[a]}</span>`).join("")}</span>${autoTag(s)}</div>
       <div class="gtrack" style="--col:${100 / p.columns}%">
         <div class="gbar" style="left:${W(s.start)};width:${W(s.end - s.start)};${barStyle(s.actors)};--f:${s.status === "done" ? 100 : s.total ? pct(s.done, s.total) : 0}%"
           title="${esc(STATUS_LABEL[s.status])}${s.total ? ` · ${s.done} of ${s.total}` : ""}"></div>
@@ -44,12 +62,20 @@ async function viewHome() {
       ${s.last_job ? `<div><span class="muted">Last run:</span> <code>${esc(s.last_job.command)}</code> · ${esc(s.last_job.status)} ·
         ${esc((s.last_job.finished || s.last_job.started || "").replace("T", " ").slice(0, 16))} UTC${s.last_job.summary ? ` · ${esc(s.last_job.summary)}` : ""}</div>` : ""}
       <div><span class="muted">Feeds the paper:</span> ${s.paper.filter((x) => x !== "—").map((x) => `<span class="tag">§ ${esc(x)}</span>`).join(" ") || "—"}</div>
+      ${s.auto && !autoBy[s.id] ? `<div class="autobox muted">Automatic: starts by itself when what it waits for is done${s.actors.includes("ai") ? " and the cost cap is recorded" : ""}; its commands appear here once the models are recorded.</div>` : ""}
+      ${autoBy[s.id] ? `<div class="autobox"><div class="muted">Automatic: starts by itself when what it waits for is done${s.actors.includes("ai") ? " and the cost cap is recorded" : ""}.</div>
+        ${autoBy[s.id].map((t) => `<div class="autorow"><code>${esc(t.title)}</code> <span class="tag auto-${esc(t.state)}">${esc(AUTO_LABEL[t.state] || t.state)}</span>
+          <span class="small">${esc(t.why || "")}${t.last && t.last.log ? ` · <a href="${esc(t.last.log)}" target="_blank" rel="noopener">log</a>` : ""}${t.last && t.last.error ? ` · ${esc(t.last.error)}` : ""}</span>
+          ${["running", "done"].includes(t.state) ? "" : `<button class="small" data-run="${esc(t.key)}">Run now</button>`}</div>`).join("")}</div>` : ""}
+      ${["lock", "freeze", "outcomes", "deposit"].includes(s.id) ? `<div><a href="#" data-files="${esc(s.id)}">Files</a> <span class="files" id="files-${esc(s.id)}"></span></div>` : ""}
+      ${s.facts.length ? `<form class="facts" data-item="${esc(s.id)}">${s.facts.map((f) => `<span>${factInput(f, p)}</span>`).join(" ")}
+        <button class="primary small" type="submit">Save</button></form>` : ""}
     </div>`;
   $("#view").innerHTML = `
     <div class="qrow"><div><h1 style="margin-bottom:.2rem">Research progress</h1>
       <div class="muted">LLM-guided PRISMA review on OpenAlex · for Renewable and Sustainable Energy Reviews
         ${p.settings.paper_url ? ` · <a href="${esc(p.settings.paper_url)}" target="_blank" rel="noopener">Paper draft</a>` : ""}</div></div>
-      ${ME.admin ? `<button id="facts">Study facts</button>` : ""}</div>
+      </div>
     <div class="summary">
       <div class="big"><b>${p.done_steps}</b> of ${p.counted_steps} work items done
         <div class="bar thick"><span style="width:${pct(p.done_steps, p.counted_steps)}%"></span></div></div>
@@ -57,16 +83,17 @@ async function viewHome() {
         <div class="bar thick"><span style="width:${pct(ready, p.paper.length)}%"></span></div></div>
       <div><div class="muted small">AI cost</div><div>estimate ${esc(p.cost_total.label)}</div>
         <div class="small">spent ${money(p.spent_usd)} · cap ${money(p.cost_cap_usd)}</div>
-        <div class="muted small">pool of ${Number(p.settings.pool_size || p.assumptions.pool).toLocaleString("en-US")} records${p.settings.pool_size ? "" : " (drafted filter, not yet run)"}</div></div>
+        <div class="muted small">pool of ${Number(p.pool || p.assumptions.pool).toLocaleString("en-US")} records${p.pool ? "" : " (drafted filter, not yet run)"}</div>
+        <div class="muted small">automatic runs: ${au.checked ? `checked ${esc(au.checked.slice(11, 16))} UTC · ${(au.tasks || []).filter((t) => t.state === "running").length} running` : "not checked yet"}</div></div>
     </div>
     <div class="card"><div class="muted small">Next</div>${next.map((s) => `<div>• ${esc(s.title)} <span class="actors">${s.actors.map((a) => `<span class="actor ${a}">${ACTOR[a]}</span>`).join("")}</span></div>`).join("") || "Nothing left"}</div>
-    ${ME.reviewer && mine.length ? `<div class="card"><div class="small muted">Your screening</div>${mine.map((q) =>
-      `<div class="qrow" style="margin-top:.4rem"><span>${esc(q.title)} — ${q.mine_done} of ${q.total}</span>
+    ${mine.length ? `<div class="card"><div class="small muted">Your screening</div>${mine.map((q) =>
+      `<div class="qrow" style="margin-top:.4rem"><span>${esc(q.title)} — you decided ${q.mine_done}; ${q.open_to_me} still open to you</span>
         <button class="primary" onclick="location.hash='#/q/${q.id}/screen'">Continue</button></div>`).join("")}</div>` : ""}
     <h2>Work plan</h2>
     <div class="card gantt">
-      <div class="glegend"><span class="actor human">Human</span> <span class="actor script">Script</span> <span class="actor ai">AI</span>
-        <span class="muted small">· bars that share a column can run in parallel · no dates · the filled part is done ·
+      <div class="glegend"><span class="actor human">Human</span> <span class="actor script">Script</span> <span class="actor ai">AI</span> <span class="autotag">auto</span>
+        <span class="muted small">· auto: starts by itself when what it waits for is done · bars that share a column can run in parallel · no dates · the filled part is done ·
         <span class="critkey"></span> critical path · click a row for how to do it</span></div>
       ${p.phases.map((ph) => `<div class="gphase">${esc(ph)}</div>${p.steps.filter((s) => s.phase === ph).map(row).join("")}`).join("")}
       <div class="muted small" style="margin-top:.6rem">AI cost estimates: list prices of 12 Dec 2026 for a proprietary model through a batch
@@ -87,13 +114,21 @@ async function viewHome() {
     r.onclick = toggle;
     r.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } };
   });
-  if ($("#facts")) $("#facts").onclick = () => editSettings(p.settings);
-}
-
-async function editSettings(cur) {
-  const sc = await schema();
-  openForm("Study facts", sc.settings.map((f) => ({ ...f, required: false })), cur, async (vals) => {
-    await api("PUT", "/api/study/settings", vals); toast("Saved"); viewHome();
+  document.querySelectorAll(".gdetail form.facts").forEach((f) => f.onsubmit = async (e) => {
+    e.preventDefault();
+    const step = p.steps.find((x) => x.id === f.dataset.item), vals = {};
+    step.facts.forEach((x) => { const el = $(`#fact_${x.name}`); vals[x.name] = x.type === "bool" ? el.checked : el.value; });
+    try { await api("PUT", "/api/study/settings", vals); toast("Saved"); viewHome(); } catch (err) { toast(err.message); }
+  });
+  document.querySelectorAll("[data-run]").forEach((b) => b.onclick = async (e) => {
+    e.stopPropagation();
+    b.disabled = true;
+    try { await api("PUT", `/api/auto/${b.dataset.run}/run`, {}); toast("Started"); viewHome(); } catch (err) { toast(err.message); b.disabled = false; }
+  });
+  document.querySelectorAll("[data-files]").forEach((a) => a.onclick = async (e) => {
+    e.preventDefault();
+    const fs = await api("GET", `/api/files?item=${a.dataset.files}`);
+    $(`#files-${a.dataset.files}`).innerHTML = fs.length ? fs.map((f) => f.url ? `<a href="${esc(f.url)}">${esc(f.name)}</a>` : esc(f.name)).join(" · ") : "none yet";
   });
 }
 
@@ -143,7 +178,7 @@ async function viewStudy(tab) {
   const sc = await schema();
   const spec = sc.collections[tab];
   const [rows, split, locks] = await Promise.all([api("GET", `/api/study/c/${tab}`), api("GET", "/api/study/split"), api("GET", "/api/study/locks")]);
-  const canWrite = ME.admin || (spec.writer === "reviewer" && ME.reviewer);
+  const canWrite = true;
   const shown = spec.fields.filter((f) => f.type !== "longtext" || ["claim", "text", "change"].includes(f.name)).slice(0, 6);
   const cell = (f, v) => {
     if (v == null || v === "") return "";
@@ -156,12 +191,12 @@ async function viewStudy(tab) {
     <div class="tabs">${TABS.map((t) => `<a href="#/study/${t}" class="${t === tab ? "sel" : ""}">${esc(sc.collections[t].label)}</a>`).join("")}
       <a href="#/study/split" class="${tab === "split" ? "sel" : ""}">Split and lock</a></div>
     <div class="card">
-      <div class="qrow"><div class="muted small">${rows.length} records · ${spec.writer === "admin" ? "admins add and edit" : "reviewers add; authors and admins edit"} · every change is logged</div>
+      <div class="qrow"><div class="muted small">${rows.length} records · ${"researchers add and edit"} · every change is logged</div>
         ${canWrite ? `<button class="primary" id="add">Add</button>` : ""}</div>
       <table><tr>${shown.map((f) => `<th>${esc(f.label)}</th>`).join("")}<th></th></tr>
         ${rows.map((r, i) => `<tr>${shown.map((f) => `<td>${cell(f, r[f.name])}</td>`).join("")}
-          <td class="small">${tab === "search_runs" && ME.admin ? `<a href="#" data-ids="${i}">IDs${r.n_ids ? ` (${r.n_ids})` : ""}</a> · ` : ""}
-            ${tab === "model_runs" && ME.admin ? `<a href="#" data-out="${i}">Outputs${r.outputs ? " ✓" : ""}</a> · ` : ""}
+          <td class="small">${tab === "search_runs" ? `<a href="#" data-ids="${i}">IDs${r.n_ids ? ` (${r.n_ids})` : ""}</a> · ` : ""}
+            ${tab === "model_runs" ? `<a href="#" data-out="${i}">Outputs${r.outputs ? " ✓" : ""}</a> · ` : ""}
             ${tab === "prompt_versions" && r.sha256 ? `<span class="path" title="SHA-256">${esc(r.sha256.slice(0, 10))}</span> · ` : ""}
             ${canWrite ? `<a href="#" data-edit="${i}">Edit</a>` : ""}</td></tr>`).join("") || `<tr><td colspan="${shown.length + 1}" class="muted">None yet.</td></tr>`}
       </table></div>
@@ -217,13 +252,14 @@ async function viewSplit() {
         <table><tr><th>Stage</th><th>Seed reviews</th><th>Evaluation reviews</th></tr>${Object.entries(split.stages).map(([st, v]) =>
           `<tr><td>${esc(sc.stages[st] || st)}</td><td>${v.seed.length}</td><td>${v.evaluation.length}</td></tr>`).join("")}</table>`
       : `<p class="muted">Half of each stage's confirmed reviews become seeds (to build the searches), half evaluation reviews (their cited works become the known studies). It can be drawn once, after all ${dom.records || 254} candidates are reconciled (now ${dom.final || 0}).</p>
-        ${ME.admin ? `<div class="qrow"><input id="seed" type="number" placeholder="Seed, e.g. 20261212" style="max-width:16rem"><button class="primary" id="draw">Draw the split</button></div>` : ""}`}
+        <p class="muted small">It is drawn by itself with seed 20261212 a few minutes after the last candidate is reconciled, unless someone draws it first here.</p>
+        <div class="qrow"><input id="seed" type="number" placeholder="Seed, e.g. 20261212" style="max-width:16rem"><button class="primary" id="draw">Draw the split</button></div>`}
     </div>
     <div class="card"><h2 style="margin-top:0">Lock of the human reference set</h2>
       <p class="muted">Locking hashes the reconciled labels of all five reference queues, the split and the nominations (SHA-256), and stops any further human decision in those queues. Do it before the prompt sees any test record; it cannot be undone.</p>
       ${locks.length ? `<table><tr><th>Lock</th><th>When</th><th>SHA-256</th><th>Labels</th></tr>${locks.map((l) =>
         `<tr><td>${esc(l.name)}</td><td>${esc(l.locked.slice(0, 16).replace("T", " "))}</td><td class="path">${esc(l.sha256)}</td><td class="small">${Object.entries(l.counts).map(([q, n]) => `${esc(q)} ${n}`).join(" · ")}</td></tr>`).join("")}</table>`
-      : ME.admin ? `<button id="lock">Lock the reference set</button>` : `<p class="muted">Not locked yet.</p>`}
+      : `<button id="lock">Lock the reference set</button>`}
     </div>`;
   if ($("#draw")) $("#draw").onclick = async () => {
     try { await api("PUT", "/api/study/split", { seed: $("#seed").value }); toast("Split drawn"); viewSplit(); } catch (e) { toast(e.message); }
