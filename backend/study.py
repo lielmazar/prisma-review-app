@@ -686,8 +686,9 @@ def plan(store, user, **_):
                     "detail": f"test {qp[TEST_Q]['records']}, development {qp[DEV_Q]['records']}"},
         "dev": qstep(DEV_Q, "records"),
         "test": qstep(TEST_Q, "records"),
-        "prompt": {"done": int(any(p.get("dev_sensitivity") is not None for p in scr_prompts)), "total": 1, "started": bool(scr_prompts),
-                   "detail": f"{len(scr_prompts)} screening prompt version(s)" + (
+        "prompt": {"done": int(any(p.get("dev_sensitivity") is not None for p in scr_prompts)), "total": 1,
+                   "started": bool(ref_lock) and any(p.get("dev_sensitivity") is not None or p.get("version") != "v1" for p in scr_prompts),
+                   "detail": ("drafts wait for the lock; " if not ref_lock else "") + f"{len(scr_prompts)} screening prompt version(s)" + (
                        f"; best sensitivity on the development sample {max(p['dev_sensitivity'] for p in scr_prompts if p.get('dev_sensitivity') is not None):.2f}"
                        if any(p.get("dev_sensitivity") is not None for p in scr_prompts) else "")},
         "lock": {"done": int(bool(ref_lock)), "total": 1,
