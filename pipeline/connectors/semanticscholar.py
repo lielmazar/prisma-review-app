@@ -45,7 +45,13 @@ def papers_by_doi(dois, fields="abstract,openAccessPdf,externalIds"):
     dois = [d.lower() for d in dois if d]
     for i in range(0, len(dois), BATCH):
         batch = dois[i:i + BATCH]
-        res = _fetch(f"{API}/paper/batch?fields={fields}", method="POST", body={"ids": [f"DOI:{d}" for d in batch]})
+        try:
+            res = _fetch(f"{API}/paper/batch?fields={fields}", method="POST", body={"ids": [f"DOI:{d}" for d in batch]})
+        except http.HttpError as e:
+            if e.status == 400 and "No valid paper ids" in e.body:  # none of these DOIs is in Semantic Scholar
+                res = [None] * len(batch)
+            else:
+                raise
         for d, p in zip(batch, res):
             out[d] = p
     return out

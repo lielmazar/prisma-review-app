@@ -83,3 +83,11 @@ def test_arxiv_feed_and_limits():
     with pytest.raises(arxiv.ArxivError):
         arxiv.parse(err)
     assert arxiv.PACER.interval == 3.0 and arxiv.PACER.serial
+
+
+def test_semantic_scholar_batch_of_unknown_dois_is_empty(monkeypatch):
+    from pipeline.connectors import semanticscholar as s2
+    def boom(*a, **k):
+        raise http.HttpError(400, '{"error":"No valid paper ids given"}', "x")
+    monkeypatch.setattr(http, "fetch", boom)
+    assert s2.papers_by_doi(["10.1/none"]) == {"10.1/none": None}
