@@ -6,8 +6,8 @@
 The S3 bucket is read from the CloudFormation stack output (default stack: PrismaReviewApp),
 using your normal AWS credentials. Once anyone has recorded a decision in a queue, its records
 are not replaced unless you pass --force: record ids and order must stay fixed during screening.
-AI raters' decisions (decisions/ai-*) do not block a reload; reload them afterwards with
-load_ai_decisions.py --force if the records' drafts changed.
+AI raters' ratings (decisions/ai-*) do not block a reload, but note that their manual version changes
+with the tree.
 """
 import argparse
 import json
@@ -45,7 +45,7 @@ def main():
     if cfg.get("tree"):
         from backend import tree as dtree
         codes = cfg["fields"][cfg.get("tree_field", "primary")]["options"]
-        dtree.check(cfg["tree"], codes)
+        dtree.check(cfg["tree"], codes, cfg.get("lists"))
     store.put_json(f"queues/{qid}/queue.json", cfg)
     store.put_json(f"queues/{qid}/records.json", recs)
     print(f"loaded queue '{qid}': {len(recs)} records")

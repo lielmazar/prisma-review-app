@@ -5,6 +5,7 @@ Key layout (same in both stores):
   queues/<q>/records.json                records to screen, in display order
   queues/<q>/decisions/<sub>/<rid>.json  one object per reviewer decision
   queues/<q>/final/<rid>.json            reconciled decision
+  queues/<q>/design_aid/<name>/<rid>.json classifications kept for research design, never ratings
   audit/<q>/<timestamp>-<sub>-<rid>.json append-only event log
 """
 import json
@@ -51,6 +52,19 @@ class LocalStore:
     def get_many(self, keys):
         return {k: self.get_json(k) for k in keys}
 
+    def delete(self, key):
+        try:
+            os.remove(self._path(key))
+        except FileNotFoundError:
+            pass
+
+    def get_text(self, key, default=None):
+        try:
+            with open(self._path(key), encoding="utf-8") as f:
+                return f.read()
+        except FileNotFoundError:
+            return default
+
 
 class S3Store:
     def __init__(self, bucket):
@@ -69,6 +83,10 @@ class S3Store:
         self.s3.put_object(Bucket=self.bucket, Key=key,
                            Body=json.dumps(obj, ensure_ascii=False).encode("utf-8"),
                            ContentType="application/json")
+
+    def delete(self, key):
+        # versioned bucket: this adds a delete marker; earlier versions stay recoverable
+        self.s3.delete_object(Bucket=self.bucket, Key=key)
 
     def list_keys(self, prefix):
         keys, token = [], None

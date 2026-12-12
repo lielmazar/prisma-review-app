@@ -3,7 +3,8 @@
   python -m backend.dev_server --data data --port 8000
 
 No sign-in: the page offers a user picker, and the chosen user travels in the X-Dev-User
-header. Never expose this server to a network.
+header. The MCP endpoint (/mcp) takes "Authorization: Bearer dev-rater:<name>" as a pretend AI rater
+account. Never expose this server to a network.
 """
 import argparse
 import json
@@ -12,7 +13,7 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import app
+from . import app, mcp
 from .store import LocalStore
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
@@ -49,8 +50,37 @@ def make_handler(store):
                 return self._send(200, res, "text/csv; charset=utf-8")
             self._send(200, json.dumps(res), "application/json")
 
+        def _mcp(self, method):
+            authz = self.headers.get("authorization", "")
+            if not authz.startswith("Bearer dev-rater:"):
+                return self._send(401, json.dumps({"error": "use Bearer dev-rater:<name>"}), "application/json")
+            name = authz.split(":", 1)[1].strip()
+            n = int(self.headers.get("content-length") or 0)
+            body = self.rfile.read(n).decode("utf-8") if n else ""
+            headers = {k.lower(): v for k, v in self.headers.items()}
+            status, h, out = mcp.handle_http(store, {"sub": "ai-dev-" + name, "label": name}, method, headers, body)
+            data = out.encode("utf-8")
+            self.send_response(status)
+            for k, v in h.items():
+                self.send_header(k, v)
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_POST(self):
+            if urlparse(self.path).path == "/mcp":
+                return self._mcp("POST")
+            self._send(404, "{}", "application/json")
+
+        def do_DELETE(self):
+            if urlparse(self.path).path == "/mcp":
+                return self._mcp("DELETE")
+            self._send(404, "{}", "application/json")
+
         def do_GET(self):
             path = urlparse(self.path).path
+            if path == "/mcp":
+                return self._mcp("GET")
             if path.startswith("/api/"):
                 return self._api("GET")
             if path == "/config.js":

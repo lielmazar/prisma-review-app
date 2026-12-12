@@ -18,9 +18,10 @@ The backend, not the browser, enforces it:
 - a reviewer receives only a record's title, abstract, year, venue, type and link, and their own decision;
 - other reviewers' decisions are returned only to admins, and only for records that have all required
   human decisions and that the admin (if also a reviewer) has already screened;
-- AI raters (Claude) are reviewers with ids starting `ai-`: their decisions are loaded with
-  `scripts/load_ai_decisions.py`, stay hidden like any reviewer's, appear at reconciliation and in the
-  agreement statistics, and never count towards `reviewers_required`, which counts humans only;
+- AI raters are accounts in the `ai-raters` group that rate through the MCP endpoint, stored with ids
+  starting `ai-`: their ratings stay hidden like any reviewer's, appear at reconciliation and in the
+  agreement statistics, and never count towards `reviewers_required`, which counts humans only. An AI
+  rater sees only the manual, one record at a time (no DOI or link) and its own progress;
 - records are shown in a fixed random order, so the draft grouping cannot leak through order;
 - once an admin saves a final decision the record is locked for reviewers.
 
@@ -61,29 +62,53 @@ Then invite people and load a queue:
 ```bash
 scripts/add_user.sh you@example.org reviewers admins
 scripts/add_user.sh second.screener@example.org reviewers
-python scripts/load_queue.py <path>/review_app_data/queues/domain-reviews
-python scripts/load_ai_decisions.py <path>/review_app_data/queues/domain-reviews   # Claude as third rater
+python scripts/load_queue.py <path>/review_app_data/queues/domain-reviews --config queues/domain-reviews/queue.json
+python scripts/load_guide.py guides/domain-reviews/guide.json domain-reviews
+python scripts/load_rater.py guides/domain-reviews/rater.json domain-reviews
 ```
 
 `load_queue.py` refuses to replace a queue's records once a human reviewer has decided on it (AI raters'
-decisions do not block it; reload them with `load_ai_decisions.py --force`). `--config` takes the queue
+decisions do not block it; reload them with `park_design_aid.py`). `--config` takes the queue
 definition from another file, such as `queues/domain-reviews/queue.json` in this repository.
 
-### Decision trees
+### Decision trees and in-scope lists
 
-A queue can carry a `tree` (see `queues/domain-reviews/queue.json` and `backend/tree.py`): inclusion
-questions answered yes, no or unclear, then stage questions answered yes or no. The screening card walks
-the reviewer through it; the API checks that the saved decision and primary stage are what the path gives,
-and stores the path, so agreement can be measured question by question. A reviewer can still decide
-without the tree for a record it does not fit. AI raters' drafts can carry a `path` too.
+`queues/domain-reviews/build_queue.py` writes `queue.json`: the eligibility tree (v2: review, ML/AI central,
+renewable carbon source, in-scope fuel / blend component / precursor, bio-alcohol and biogas production), the
+stage tree, and the in-scope lists each question refers to (FS sources, F fuels, B blend components, P
+precursors, R routes, X excluded production topics), with their regulatory and standards sources. The engine
+(`backend/tree.py`) lets Unclear continue to the next question, so a later certain exclusion still decides.
+The API checks a saved decision against its path; reviewers can still decide without the tree.
 
-Each queue can have a screening guide, the cards behind the **?** icon (inclusion and exclusion rules,
-value-chain stage definitions, keys). Guides live in `guides/<queue>/guide.json` and can be replaced
-at any time; S3 versioning keeps earlier versions:
+### AI raters (MCP)
+
+`POST /mcp` is an MCP server (2026-07-28, with the legacy initialize handshake for older clients) that AI
+raters use as a connector in claude.ai or ChatGPT. Tools: `get_guidelines`, `get_next_record`,
+`submit_rating`, `get_progress`; resources: the manual, each list, the rating schema; prompt:
+`screen_records`. The manual (`backend/manual.py`) is built from the queue's tree and lists plus
+`guides/<queue>/rater.json`, and says nothing about the study, other raters or expected results.
+`submit_rating` checks the answers against the tree, every quote against the title and abstract, and the
+list codes; the server derives the decision. Each rater sees the records in its own random order and rates
+each once.
+
+Sign-in: the API is the OAuth authorization server the connector sees (`backend/oauth.py`: protected-resource
+and authorization-server metadata, registration for claude.ai and ChatGPT callbacks, authorize, callback with
+`iss`, token), with Cognito doing the sign-in behind it. Only accounts in the `ai-raters` group can use `/mcp`,
+and they cannot use the reviewers' API. Create one account per model:
 
 ```bash
-python scripts/load_guide.py guides/domain-reviews/guide.json domain-reviews
+scripts/add_user.sh you+rater-claude@example.org ai-raters
+python scripts/load_rater.py guides/domain-reviews/rater.json domain-reviews
 ```
+
+Then add the `McpUrl` stack output as a custom connector, sign in with the rater account, and run the
+`screen_records` prompt in a chat with memory and other tools off.
+
+### Design aid
+
+Claude's own draft classification of the 255 candidates (`design_aid` in records.json, and
+`queues/<q>/design_aid/claude/`) is a research-design aid, not a rating: it set the candidate list and the
+draft coverage table. `scripts/park_design_aid.py` moves AI decisions out of the raters' area.
 
 ## Develop locally
 

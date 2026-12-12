@@ -94,3 +94,8 @@ th { color: var(--muted); font-weight: 600; }
 .path{font-family:ui-monospace,monospace;font-size:.8rem}
 select#primsel{width:auto;margin:.3rem 0}
 .chip:disabled{opacity:.35;cursor:not-allowed}
+
+details.list{margin:.4rem 0;font-size:.85rem}
+details.list summary{cursor:pointer;color:var(--accent,#2457c5)}
+details.list table{font-size:.82rem;margin:.3rem 0}
+.chip.small{font-size:.8rem;padding:.15rem .5rem}

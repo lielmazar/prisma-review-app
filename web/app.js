@@ -194,16 +194,35 @@ async function viewQueues() {
 }
 
 /* ---------------- screening ---------------- */
+function treeQuestions(tree) {
+  return [...tree.inclusion.flatMap((s) => (s.group ? s.questions : [s])), ...tree.stage];
+}
 function walkTree(tree, path) {
-  // mirrors backend/tree.py: returns answered steps, the next question, or the result
-  const answered = [];
-  for (const n of tree.inclusion) {
-    const a = path[n.id];
-    if (!a) return { answered, current: n, phase: "inclusion" };
-    answered.push({ node: n, ans: a });
-    if (a === "unclear") return { answered, result: { decision: "unsure", reason: `unclear at ${n.id}` } };
-    if (n[a]) return { answered, result: { decision: n[a].decision, reason: n[a].reason || "" } };
+  // mirrors backend/tree.py (v2): unclear never stops the walk; a group needs one yes among its questions
+  const answered = [], unclear = [];
+  for (const step of tree.inclusion) {
+    if (step.group) {
+      const ans = {};
+      for (const n of step.questions) {
+        const a = path[n.id];
+        if (!a) return { answered, current: n, phase: "inclusion", group: step };
+        answered.push({ node: n, ans: a });
+        ans[n.id] = a;
+        if (a === "yes") break;
+      }
+      const vals = Object.values(ans);
+      if (vals.includes("yes")) continue;
+      if (vals.every((a) => a === "no")) return { answered, result: { decision: "exclude", reason: step.reason } };
+      Object.keys(ans).forEach((k) => ans[k] === "unclear" && unclear.push(k));
+      continue;
+    }
+    const a = path[step.id];
+    if (!a) return { answered, current: step, phase: "inclusion" };
+    answered.push({ node: step, ans: a });
+    if (a === step.exclude_on) return { answered, result: { decision: "exclude", reason: step.reason } };
+    if (a === "unclear") unclear.push(step.id);
   }
+  if (unclear.length) return { answered, result: { decision: "unsure", reason: `unclear at ${unclear.join(", ")}` } };
   for (const n of tree.stage) {
     const a = path[n.id];
     if (!a) return { answered, current: n, phase: "stage" };
@@ -211,6 +230,16 @@ function walkTree(tree, path) {
     if (n[a]) return { answered, result: { decision: "include", primary: n[a] } };
   }
   return { answered };
+}
+function listHtml(cfg, code) {
+  const l = (cfg.lists || {})[code];
+  if (!l) return "";
+  return `<details class="list"><summary>List ${esc(code)}: ${esc(l.title)}</summary>
+    <p class="muted">${esc(l.intro)}</p>
+    <table><tr><th>Code</th><th>Item</th><th>Examples</th></tr>${l.items.map((i) => `<tr><td>${esc(i.code)}</td>
+      <td>${esc(i.name)}${i.family ? ` <span class="muted">(${esc(i.family)})</span>` : ""}</td><td class="muted">${esc(i.examples || "")}</td></tr>`).join("")}</table>
+    ${l.out && l.out.length ? `<p class="muted">Not in this list: ${esc(l.out.join("; "))}.</p>` : ""}
+    ${(l.borderline || []).map((b) => `<p class="muted">• ${esc(b)}</p>`).join("")}</details>`;
 }
 const ANS_LABEL = { yes: "Yes", no: "No", unclear: "Unclear" };
 
@@ -233,6 +262,7 @@ async function viewScreen(q, rid) {
   const fieldsCfg = cfg.fields || {};
   const multiName = Object.keys(fieldsCfg).find((k) => fieldsCfg[k].type === "multi");
   const multi = multiName && fieldsCfg[multiName];
+  const extraMulti = Object.keys(fieldsCfg).filter((k) => fieldsCfg[k].type === "multi" && k !== multiName);
   const prim = fieldsCfg[pf];
   const labelOf = (code) => (prim && prim.labels && prim.labels[code]) || (multi && multi.labels && multi.labels[code]) || code;
   const defs = (cfg.guide && cfg.guide.field_definitions) || {};
@@ -257,6 +287,9 @@ async function viewScreen(q, rid) {
       <div class="muted" style="font-size:.9rem;margin-top:.8rem">${esc(multi.label)}${multi.help ? ` — ${esc(multi.help)}` : ""}${cfg.guide ? qmark("stage-definitions", "Stage definitions") : ""}</div>
       <div class="chips" data-field="${esc(multiName)}">${multi.options.map((o, i) => `<button class="chip" data-o="${esc(o)}" ${o === exclude ? "disabled" : ""}
         title="${esc(o + ((defs[multiName] || {})[o] ? ": " + defs[multiName][o] : ""))}">${esc(labelOf(o))}<kbd>${i + 1}</kbd></button>`).join("")}</div>` : "";
+  const extraChipsHtml = () => extraMulti.map((k) => `
+      <div class="muted" style="font-size:.9rem;margin-top:.6rem">${esc(fieldsCfg[k].label)}${fieldsCfg[k].help ? ` — ${esc(fieldsCfg[k].help)}` : ""}</div>
+      <div class="chips" data-field="${esc(k)}">${fieldsCfg[k].options.map((o) => `<button class="chip small" data-o="${esc(o)}">${esc(o)}</button>`).join("")}</div>`).join("");
   const noteHtml = () => `<textarea id="note" placeholder="Note (optional)">${esc(st.note)}</textarea>
       <div class="nav2"><button id="prev">← Previous</button>
         <span class="muted" style="font-size:.85rem">${st.manual ? "i / e / u decide" : "y / n / u answer · Backspace undo"} · Enter saves</span>
@@ -273,7 +306,7 @@ async function viewScreen(q, rid) {
           ${cfg.guide ? qmark("include", "Inclusion and exclusion rules") : ""}</div>
         ${prim ? `<label class="muted" style="font-size:.9rem">${esc(prim.label)}</label>
           <select id="primsel"><option value="">—</option>${prim.options.map((o) => `<option value="${esc(o)}">${esc(labelOf(o))}</option>`).join("")}</select>` : ""}
-        ${chipsHtml(st.fields[pf])}${noteHtml()}`;
+        ${chipsHtml(st.fields[pf])}${extraChipsHtml()}${noteHtml()}`;
       if ($("#primsel")) { $("#primsel").value = st.fields[pf] || ""; $("#primsel").onchange = (e) => { st.fields[pf] = e.target.value || null; render(); }; }
       box.querySelectorAll("button.dec").forEach((b) => b.onclick = () => { st.decision = b.dataset.v; render(); });
       if ($("#towizard")) $("#towizard").onclick = () => { st.manual = false; render(); };
@@ -290,7 +323,9 @@ async function viewScreen(q, rid) {
           ${locked ? "" : `<button class="linkish" data-edit="${esc(node.id)}">change</button>`}</div>`).join("");
       const cur = w.current ? `<div class="ask"><div class="qhead"><span class="qid">${esc(w.current.id)}</span>
           <span class="th">${esc(w.current.q)}</span></div>
+          ${w.group && w.current === w.group.questions[0] ? `<div class="help">${esc(w.group.questions.map((x) => x.id).join(", "))} are asked in order until one is Yes; all No excludes.</div>` : ""}
           ${w.current.help ? `<div class="help">${esc(w.current.help)}</div>` : ""}
+          ${w.current.list ? listHtml(cfg, w.current.list) : ""}
           <div class="actions"><button class="ansb" data-a="yes">Yes<kbd>y</kbd></button><button class="ansb" data-a="no">No<kbd>n</kbd></button>
           ${w.phase === "inclusion" ? `<button class="ansb" data-a="unclear">Unclear<kbd>u</kbd></button>` : ""}
           ${cfg.guide ? qmark(w.phase === "inclusion" ? "include" : "tree", w.phase === "inclusion" ? "Inclusion rules" : "Stage tree") : ""}</div></div>` : "";
@@ -300,7 +335,7 @@ async function viewScreen(q, rid) {
         <div class="qrow"><div class="muted" style="font-size:.9rem">Decision tree</div>
           <button id="tomanual" class="linkish">Decide without the tree</button></div>
         <div class="steps">${steps}</div>${cur}${out}
-        ${res && res.decision === "include" ? chipsHtml(st.fields[pf]) : ""}
+        ${res && res.decision === "include" ? chipsHtml(st.fields[pf]) : ""}${res ? extraChipsHtml() : ""}
         ${res ? noteHtml() : `<div class="nav2"><button id="prev">← Previous</button>
           <span class="muted" style="font-size:.85rem">y / n / u answer · Backspace undo</span><span></span></div>`}`;
       box.querySelectorAll("button.ansb").forEach((b) => b.onclick = () => answer(b.dataset.a));
@@ -316,7 +351,7 @@ async function viewScreen(q, rid) {
     if ($("#prev")) $("#prev").onclick = () => idx > 0 && go(cfg.order[idx - 1]);
     wireQmarks();
   }
-  const order = () => [...tree.inclusion, ...tree.stage].map((n) => n.id);
+  const order = () => treeQuestions(tree).map((n) => n.id);
   function answer(a) {
     const w = walkTree(tree, st.path);
     if (!w.current || locked) return;

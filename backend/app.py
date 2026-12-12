@@ -7,17 +7,21 @@ Blinding rules, enforced here rather than in the browser:
   admin endpoints, and only for records that have all required human decisions and that the
   requesting admin has already decided (when the admin is also a reviewer).
 """
+import base64
 import csv
 import io
+import os
 import json
 import re
 import time
 from collections import defaultdict
 
 try:
-    from . import stats, tree as dtree
+    from . import mcp, oauth, stats, tree as dtree
     from .store import from_env
 except ImportError:  # Lambda: files sit at the package root
+    import mcp
+    import oauth
     import stats
     import tree as dtree
     from store import from_env
@@ -25,8 +29,8 @@ except ImportError:  # Lambda: files sit at the package root
 RID = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 QID = re.compile(r"^[a-z0-9-]{1,60}$")
 BLIND_FIELDS = ("id", "title", "abstract", "doi", "url", "year", "venue", "type", "authors")
-AI_PREFIX = "ai-"  # AI raters (for example ai-claude) store decisions like humans but never count
-                   # towards reviewers_required, which counts human reviewers only
+AI_PREFIX = "ai-"  # AI raters (accounts in the ai-raters group, rating through /mcp) store decisions like
+                   # humans but never count towards reviewers_required, which counts human reviewers only
 
 
 def humans(d):
@@ -251,7 +255,7 @@ def queue_stats(store, user, q, **_):
                 pairs.append({"a": reviewers[a], "b": reviewers[b],
                               "involves_ai": a.startswith(AI_PREFIX) or b.startswith(AI_PREFIX), **res})
     tree = cfg.get("tree") or {}
-    nodes = [n["id"] for n in tree.get("inclusion", []) + tree.get("stage", [])]
+    nodes = [n["id"] for n in dtree.questions(tree)] if tree else []
     pf = cfg.get("tree_field", "primary")
     by_question = []
     for i in range(len(subs)):
@@ -280,7 +284,7 @@ def queue_stats(store, user, q, **_):
     return {"records": len(ids), "decisions_per_reviewer": per, "pairwise_cohen": pairs,
             "fleiss_humans": fleiss_over(human_subs), "fleiss_all_raters": fleiss_over(subs),
             "ai_raters": [reviewers[s] for s in subs if s.startswith(AI_PREFIX)], "by_question": by_question,
-            "questions": {n["id"]: n["q"] for n in tree.get("inclusion", []) + tree.get("stage", [])},
+            "questions": {n["id"]: n["q"] for n in dtree.questions(tree)} if tree else {},
             "final_counts": fin,
             "finalised": len(finals)}
 
@@ -347,6 +351,8 @@ def user_from_claims(c):
     groups = c.get("cognito:groups") or []
     if isinstance(groups, str):  # HTTP API passes arrays as "[a b]"
         groups = groups.strip("[]").replace(",", " ").split()
+    if "ai-raters" in groups:  # AI rater accounts use /mcp only, never the reviewers' API
+        raise HttpError(403, "this account rates through the MCP server")
     return {"sub": c["sub"], "email": c.get("email", c["sub"]),
             "admin": "admins" in groups, "reviewer": "reviewers" in groups}
 
@@ -354,9 +360,46 @@ def user_from_claims(c):
 _store = None
 
 
+def _body_text(event):
+    b = event.get("body") or ""
+    if event.get("isBase64Encoded"):
+        b = base64.b64decode(b).decode("utf-8")
+    return b
+
+
+def _http(status, headers, body):
+    return {"statusCode": status, "headers": headers, "body": body}
+
+
+def mcp_and_oauth(event):
+    """Routes outside the Cognito authorizer: the MCP endpoint and the OAuth front for connectors."""
+    path, method = event["rawPath"], event["requestContext"]["http"]["method"]
+    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    base = os.environ.get("PUBLIC_BASE") or "https://" + event["requestContext"]["domainName"]
+    body = _body_text(event)
+    if path == "/mcp":
+        authz = headers.get("authorization", "")
+        if not authz.lower().startswith("bearer "):
+            return _http(401, {"www-authenticate": oauth.www_authenticate(base), "content-type": "application/json"},
+                         json.dumps({"error": "unauthorized"}))
+        try:
+            rater = oauth.rater_from_claims(oauth.verify(authz[7:].strip()))
+        except oauth.AuthError as e:
+            h = {"content-type": "application/json"}
+            if e.status == 401:
+                h["www-authenticate"] = oauth.www_authenticate(base) + f', error="{e.error}"'
+            return _http(e.status, h, json.dumps({"error": e.error, "error_description": e.desc}))
+        return _http(*mcp.handle_http(_store, rater, method, headers, body))
+    return _http(*oauth.handle_http(mcp.secret(_store), base, method, path,
+                                    event.get("queryStringParameters") or {}, headers, body))
+
+
 def handler(event, context):
     global _store
     _store = _store or from_env()
+    p = event.get("rawPath", "")
+    if p == "/mcp" or p.startswith("/oauth/") or p.startswith("/.well-known/"):
+        return mcp_and_oauth(event)
     try:
         claims = event["requestContext"]["authorizer"]["jwt"]["claims"]
         user = user_from_claims(claims)
