@@ -97,7 +97,7 @@ def env(tmp_path, monkeypatch):
     store = LocalStore(str(data))
     prompts = tmp_path / "prompts"
     shutil.copytree(os.path.join(ROOT, "prompts"), prompts)
-    for s, text in (("s1", "filter=title_and_abstract.search:(S1Q)"), ("s2", "filter=topics.id:S2Q"),
+    for s, text in (("s1", "filter=title_and_abstract.search:(S1Q)"), ("s2", "# strategy 1 plus topics\nfilter=title_and_abstract.search:(S1Q)\nfilter=topics.id:S2Q"),
                     ("s3", "machine learning for sustainable fuels"), ("s6", "filter=topics.id:S6Q")):
         (prompts / "queries" / f"{s}.txt").write_text(text)
     return store, str(data), str(prompts)
@@ -150,9 +150,10 @@ def test_whole_pipeline(env):
     assert study.get_settings(store, user)["pool_size"] == 600
     for m in ("m-prop", "m-open"):
         run("search", "--local", data, "--strategy", "s5", "--model", m)
-    run("search", "--local", data, "--strategy", "s3", "--top", "150")
+    run("search", "--local", data, "--strategy", "s3")
     runs = {(r["strategy"], r.get("model")): r for r in study.items(store, "search_runs")}
-    assert runs[("s3", None)]["n_ids"] == 150 and runs[("s1", None)]["n_ids"] == 200
+    assert runs[("s1", None)]["n_ids"] == 200 and runs[("s2", None)]["n_ids"] == 300  # strategy 2 is the union of its two lines
+    assert runs[("s3", None)]["n_ids"] == 250  # the mean size of strategies 1 and 2
 
     run("enrich", "--local", data)
     en = store.get_json("study/pipeline/enrich.json")
@@ -229,7 +230,8 @@ def test_whole_pipeline(env):
     assert st["lock"] == "done" and st["freeze"] == "in progress"  # the freeze waits for the public commit link
     assert p["spent_usd"] > 0 and p["steps"][0]["last_job"]["command"] == "check"
     jobs = study.list_jobs(store)
-    assert not [j for j in jobs if j["status"] != "done"]
+    failed = sorted(j["command"] for j in jobs if j["status"] != "done")
+    assert failed == ["freeze"], failed  # the refusal the test provokes on purpose (the early screen stops before its job starts)
 
 
 def test_cost_cap_stops_a_paid_run(env):

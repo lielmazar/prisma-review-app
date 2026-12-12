@@ -48,7 +48,7 @@ def main(argv=None):
     p.add_argument("--rerun", action="store_true", help="the re-run three months later")
     p.add_argument("--count-only", action="store_true")
     p.add_argument("--limit", type=int, help="stop after this many works (tests only)")
-    p.add_argument("--top", type=int, default=5000, help="strategy 3: works kept from the ranked pool")
+    p.add_argument("--top", type=int, help="strategy 3: works kept from the ranked pool (default: mean size of strategies 1 and 2)")
 
     p = cmd("enrich", enrich.run, "Fill in missing abstracts from Crossref and Semantic Scholar")
     p.add_argument("--limit", type=int)

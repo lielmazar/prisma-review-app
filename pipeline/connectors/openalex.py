@@ -63,20 +63,30 @@ def work_by_doi(doi, select=SELECT):
     return r[0] if r else None
 
 
-def parse_query(text):
-    """A stored query is OpenAlex URL parameters, one per line or joined with &, e.g.
-    filter=title_and_abstract.search:(...),publication_year:2000-2026,type:article
-    Lines starting with # are comments."""
+def parse_queries(text):
+    """A stored query is OpenAlex URL parameters (filter= and/or search=). Each line that starts with filter= or
+    search= is one query; several such lines mean the union of their results. Lines starting with # are comments.
+    A line may also hold several parameters joined with &."""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-    params = {}
-    for part in "&".join(lines).split("&"):
-        if "=" in part:
-            k, v = part.split("=", 1)
-            params[k.strip()] = v.strip()
-    bad = set(params) - {"filter", "search"}
-    if bad or not params:
-        raise ValueError(f"a query needs filter= and/or search= parameters (found {sorted(params) or 'none'})")
-    return params
+    out = []
+    for ln in lines:
+        params = {}
+        for part in ln.split("&"):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                params[k.strip()] = v.strip()
+        bad = set(params) - {"filter", "search"}
+        if bad or not params:
+            raise ValueError(f"each query line needs filter= and/or search= (found {sorted(params) or 'none'})")
+        out.append(params)
+    if not out:
+        raise ValueError("no query line (filter= or search=) found")
+    return out
+
+
+def parse_query(text):
+    """The first query of a stored text (see parse_queries)."""
+    return parse_queries(text)[0]
 
 
 def count(params):

@@ -99,7 +99,7 @@ class Job:
     def __init__(self, store, item, command, args=None):
         self.store, self.item, self.command = store, item, command
         self.ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        self.key = f"study/jobs/{self.ts}-{hashlib.sha1(command.encode()).hexdigest()[:6]}.json"
+        self.key = f"study/jobs/{self.ts}-{hashlib.sha1(command.encode()).hexdigest()[:6]}-{os.urandom(3).hex()}.json"
         self.rec = {"item": item, "command": command, "args": {k: v for k, v in (args or {}).items() if k not in ("func",)},
                     "started": study.now(), "status": "running", "summary": "", "cost_usd": 0.0, "tokens": Counter()}
 
