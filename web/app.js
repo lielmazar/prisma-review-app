@@ -531,5 +531,9 @@ async function viewStats(q) {
     renderShell();
     window.addEventListener("hashchange", route);
     route();
-  } catch (e) { $("#view").innerHTML = `<div class="card">Could not start: ${esc(e.message)}</div>`; }
+  } catch (e) {
+    $("#view").innerHTML = `<div class="card">Could not start: ${esc(e.message)}
+      <p><button id="startout">Sign out and sign in with another account</button></p></div>`;
+    $("#startout").onclick = () => auth.logout();
+  }
 })();
