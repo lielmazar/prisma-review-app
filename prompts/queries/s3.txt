@@ -1,0 +1,1 @@
+# TODO: strategy 3: the text the broad pool is ranked against (research question plus the seed reviews' scope).

@@ -48,15 +48,33 @@ def test_plan_starts_empty_and_counts_steps(store):
 
 def test_settings_admin_only_and_typed(store):
     with pytest.raises(app.HttpError) as e:
-        call(store, B, "PUT", "/api/study/settings", {"registration_doi": "10.17605/x"})
+        call(store, B, "PUT", "/api/study/settings", {"second_screener": "Dana"})
     assert e.value.status == 403
-    call(store, A, "PUT", "/api/study/settings", {"registration_doi": "10.17605/x", "pool_size": "120000"})
+    call(store, A, "PUT", "/api/study/settings", {"second_screener": "Dana", "pool_size": "120000"})
     s = call(store, B, "GET", "/api/study/settings")
     assert s["pool_size"] == 120000
     p = call(store, B, "GET", "/api/study/plan")
-    assert next(x for x in p["steps"] if x["id"] == "register")["status"] == "done"
+    assert next(x for x in p["steps"] if x["id"] == "screener")["status"] == "done"
+    assert not any("register" in x["id"] for x in p["steps"])
     with pytest.raises(app.HttpError):
-        call(store, A, "PUT", "/api/study/settings", {"registration_date": "12 Dec"})
+        call(store, A, "PUT", "/api/study/settings", {"submitted_date": "12 Dec"})
+
+
+def test_plan_matches_the_timeline_and_estimates_costs(store):
+    from backend import plan_spec
+    p = call(store, B, "GET", "/api/study/plan")
+    assert [x["id"] for x in p["steps"]] == plan_spec.ITEM_IDS
+    by = {x["id"]: x for x in p["steps"]}
+    for x in p["steps"]:
+        assert set(x["actors"]) <= {"human", "script", "ai"} and x["end"] > x["start"]
+        assert all(by[a]["end"] <= x["start"] for a in x["after"])
+        assert ("ai" in x["actors"]) == bool(x.get("cost")), x["id"]
+    assert by["screen"]["cost"]["high"] > by["synthesis"]["cost"]["high"]
+    # costs follow the pool size recorded in Study facts
+    call(store, A, "PUT", "/api/study/settings", {"pool_size": "300000"})
+    p2 = call(store, B, "GET", "/api/study/plan")
+    assert p2["cost_total"]["high"] > p["cost_total"]["high"]
+    assert p["critical_path"][-1] == "submit"
 
 
 def test_registry_permissions_and_validation(store):

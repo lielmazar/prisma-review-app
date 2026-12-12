@@ -7,3 +7,5 @@ cdk.out/
 data/
 *.records.json
 records.json
+exports/
+deposit/

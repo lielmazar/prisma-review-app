@@ -14,14 +14,19 @@ from backend.store import LocalStore, S3Store  # noqa: E402
 DAY = "2026-12-12"
 DECISIONS = [
     ("second-screener", "Second human screener", "Not yet named. Every human step needs two people.", "open"),
-    ("snapshot", "Snapshot and search window", "The first OpenAlex snapshot after registration; all six search strategies run within 7 days.", "adopted"),
+    ("snapshot", "Snapshot and search window", "The first OpenAlex snapshot after the reference set is locked; all six search strategies run within 7 days.", "adopted"),
+    ("no-registration", "No OSF registration",
+     "The protocol is not registered on OSF. Instead, the SHA-256 hashes of the locked human reference set and of the frozen "
+     "prompts are committed to the public GitHub repository before any test run, and data and code are deposited on Zenodo "
+     "at submission. Decided on 12 Dec 2026.", "adopted"),
     ("boundary-fuels", "Bio-alcohols, biogas and biomethane",
      "Bio-alcohols count only as, or in, blends with hydrocarbon fuels, or as precursors such as alcohol-to-jet feed. "
      "Biogas and biomethane are excluded only when made for heat, power or the gas grid; upgraded or liquefied for transport, "
      "used in engines, or reformed to syngas for fuel synthesis, they are in scope. Narrowed on 12 Dec 2026.", "changed"),
     ("models", "Models under test", "At least two model families: one proprietary and one with open weights; exact versions, "
      "temperature 0 and a fixed seed where possible. The models themselves are chosen during prompt development.", "adopted"),
-    ("cost-cap", "Cost cap", "Set once the broad pool of strategy 6 has been counted.", "open"),
+    ("cost-cap", "Cost cap", "Set once the broad pool of strategy 6 has been counted. At an assumed pool of 150,000 records, "
+     "all AI steps are estimated at about US$1,560 to 3,270 at list prices of 12 Dec 2026, most of it title-and-abstract screening.", "open"),
     ("sample-sizes", "Sample sizes", "Test sample 1,000 records; development sample 200; extraction reference 50 studies.", "adopted"),
     ("dates-types", "Dates and study types", "2010 to the snapshot date; preprints excluded among primary studies.", "adopted"),
     ("fn-weight", "Weight of a missed study", "A missed study counts 10 times a false inclusion in the cost-weighted MCC.", "adopted"),

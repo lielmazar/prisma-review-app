@@ -106,9 +106,13 @@ Then add the `McpUrl` stack output as a custom connector, sign in with the rater
 
 ### The study layer: research progress, study records and outcomes
 
-The homepage shows the research progress: every step of the protocol in five phases (reference set; searches and
-samples; prompt and models; evaluation and review; reporting), how far each has got, computed from the stored decisions
-and study records, and which paper sections still wait for which steps. It shows counts only, never anyone's decisions.
+The homepage is the work plan as a timeline with no dates (`backend/plan_spec.py` is its single source, read by the
+homepage, the slide deck and the pipeline): 32 work items in seven phases, each marked **Human**, **Script** or **AI**,
+placed by what it waits for so that items in one column can run in parallel, the critical path outlined, and each
+bar filled as far as the stored decisions, study records and pipeline job log say it has got. AI items carry a cost
+estimate (`backend/costs.py`: list prices and token assumptions; it follows the pool size once recorded) and what has
+been spent. Clicking a row shows how to do it (an app page or a pipeline command), what it waits for, its last run
+and the paper sections it feeds. The page shows counts only, never anyone's decisions.
 
 - **Queues of the reference set** (`queues/primary-studies/build_queues.py` writes their settings): `known-items`,
   `test-sample` and `dev-sample` use the same decision trees as the domain reviews, asked of primary studies;
@@ -127,8 +131,8 @@ and study records, and which paper sections still wait for which steps. It shows
   test sample; Fleiss' kappa, changed decisions and Jaccard overlap across repeats; recall against the known studies per
   stage, for each search and each run; the AI raters' agreement with the reconciled decisions on the domain reviews;
   field-level extraction accuracy; share of synthesis claims supported. Proportions carry Wilson 95% intervals.
-- **Study facts** (homepage button, admins): registration DOI, second screener, pool size and cost cap, snapshot release,
-  deposit DOI, submission date and the link to the paper draft. `scripts/seed_study.py` writes the decisions taken so far.
+- **Study facts** (homepage button, admins): second screener, pool size and cost cap, snapshot release, the public commit
+  holding the lock and prompt hashes, deposit DOI, submission date and the link to the paper draft. `scripts/seed_study.py` writes the decisions taken so far.
 
 ### Design aid
 
@@ -162,9 +166,48 @@ python -m pytest
 - **Export CSV** (admins): every record with each rater's decision, stages and tree path (Claude included)
   and the final decision.
 
-## Next: engine runs on Spot
+## The pipeline: every scripted and AI step
 
-The LLM review arms run longer than Lambda's 15 minutes. Planned: an AWS Batch compute environment on
-Fargate Spot (or EC2 Spot) running the Python engine as a container, reading inputs from and writing
-results to the same data bucket under `runs/<run id>/`, with checkpointing so a Spot interruption resumes
-rather than restarts. Its outputs then load into new queues here (for example the double-screened sample S).
+`pipeline/` holds one command per Script or AI item of the work plan, run from the repository root in AWS CloudShell
+(or anywhere with AWS credentials for the stack). Standard library plus boto3; `pip install --user pypdf` lets the
+full-text step extract text from PDFs. Every command writes itself to the job log (`study/jobs/`), which the homepage
+reads, and paid model steps stop before passing the cost cap in Study facts.
+
+```bash
+python -m pipeline check                              # connectors: OpenAlex, Crossref, Semantic Scholar, every model
+python -m pipeline prompt push                        # new versions of changed files in prompts/ (hashed in the app)
+python -m pipeline rate --model <id>                  # a model rates the 254 candidate reviews (model test)
+python -m pipeline known-items                        # works cited by the evaluation reviews → known-studies queue
+python -m pipeline search --strategy s1               # s1, s2, s6 from prompts/queries; s4 citation chaining;
+python -m pipeline search --strategy s5 --model <id>  #   s5 the model's own query; s3 embedding rank of the pool
+python -m pipeline enrich                             # missing abstracts from Crossref, then Semantic Scholar
+python -m pipeline samples                            # test (1,000) and development (200) samples → their queues
+python -m pipeline screen --model <id> --sample dev-sample   # prompt development: sensitivity and the misses
+python -m pipeline lock                               # lock labels, freeze prompts, write hashes/ → commit and push
+python -m pipeline extraction-sample                  # 50 included studies for two extractors
+python -m pipeline screen --model <id> --repeat 1     # the model runs (Anthropic batches: then `collect`)
+python -m pipeline baselines                          # TF-IDF logistic regression and active-learning simulation
+python -m pipeline fulltext                           # open full texts, with the route of each
+python -m pipeline extract --model <id> --repeat 1    # full-text screening and extraction
+python -m pipeline synthesise-all                     # each run's synthesis
+python -m pipeline verify                             # cited DOIs resolve? and the claim sample to check
+python -m pipeline export                             # outcomes with bootstrap intervals, CSV tables
+python -m pipeline deposit                            # pseudonymised bundle for Zenodo
+```
+
+**Connectors** (`pipeline/connectors/`): OpenAlex, Crossref, Semantic Scholar; models through the Anthropic API
+(Message Batches at half price), Amazon Bedrock (Converse with your IAM credentials, no key; Cohere or Titan
+embeddings) or any OpenAI-compatible endpoint, and a simulated connection for dry runs. A model's connection, endpoint,
+prices and key name are fields of its record in Study records → Models. Keys come only from the environment or AWS
+Secrets Manager (for example `prisma-review/anthropic`, `prisma-review/semantic-scholar`), never from files or chat.
+
+**Versioned prompts** (`prompts/`): the screening, full-text, synthesis and query-writer prompts and the search queries
+of strategies 1, 2, 3 and 6. `prompt push` stores a new version, with its SHA-256, only when a file changed; the lock
+freezes the versions used for the test runs.
+
+**Instead of registration**, the lock writes the SHA-256 of the reconciled reference labels and of the frozen prompts to
+`hashes/`; committing that folder to this public repository before any test run dates them. Data and code are deposited
+on Zenodo at submission.
+
+`tests/test_pipeline.py` runs every command in order on a local store against simulated services.
+

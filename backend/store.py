@@ -58,6 +58,20 @@ class LocalStore:
         except FileNotFoundError:
             pass
 
+    def put_bytes(self, key, data):
+        p = self._path(key)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(p + ".tmp", p)
+
+    def get_bytes(self, key, default=None):
+        try:
+            with open(self._path(key), "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            return default
+
     def get_text(self, key, default=None):
         try:
             with open(self._path(key), encoding="utf-8") as f:
@@ -83,6 +97,15 @@ class S3Store:
         self.s3.put_object(Bucket=self.bucket, Key=key,
                            Body=json.dumps(obj, ensure_ascii=False).encode("utf-8"),
                            ContentType="application/json")
+
+    def put_bytes(self, key, data):
+        self.s3.put_object(Bucket=self.bucket, Key=key, Body=data)
+
+    def get_bytes(self, key, default=None):
+        try:
+            return self.s3.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+        except self.s3.exceptions.NoSuchKey:
+            return default
 
     def delete(self, key):
         # versioned bucket: this adds a delete marker; earlier versions stay recoverable

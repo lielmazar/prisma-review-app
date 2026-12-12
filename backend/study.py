@@ -7,12 +7,16 @@
 - the outcomes of Section 3.8, computed from model-run outputs and the reconciled human labels.
 
 Key layout:
-  study/settings.json                     single facts the paper states (registration DOI, second screener, ...)
+  study/settings.json                     single facts the paper states (second screener, pool size, cost cap, ...)
   study/c/<collection>/<id>.json          registry items
   study/c/model_runs/<id>.out.json        a run's outputs (screening decisions, included works, extraction)
   study/c/search_runs/<id>.ids.json       the work IDs a search strategy retrieved
   study/split.json                        seed/evaluation split of the confirmed domain reviews
   study/locks/<name>.json                 hash of the locked labels; locked queues refuse new human decisions
+  study/jobs/<ts>-<command>.json          one record per pipeline command run (pipeline/), with its cost
+  study/pipeline/<name>.json              state of a pipeline stage (enrichment, full texts, DOI checks, screening jobs)
+  study/connectors.json                   last connector check (python -m pipeline check)
+  study/exports/<ts>.json                 outcome exports with bootstrap intervals
   audit/study/<ts>-<sub>-<what>.json      append-only log of every change
 """
 import hashlib
@@ -41,6 +45,15 @@ STRATEGIES = {
     "s1": "1. Boolean keyword", "s2": "2. Keywords and topics", "s3": "3. Semantic",
     "s4": "4. Citation chaining", "s5": "5. LLM-written query", "s6": "6. Broad filter and LLM screen",
 }
+PROMPT_KINDS = {
+    "screening": "Title-and-abstract screening", "fulltext": "Full-text screening and extraction",
+    "synthesis": "Synthesis", "query_writer": "Query writer (strategy 5)",
+    "query_s1": "Boolean query (strategy 1)", "query_s2": "Keyword-topic query (strategy 2)",
+    "query_s3": "Semantic query text (strategy 3)", "query_s6": "Broad filter (strategy 6)",
+}
+MODEL_APIS = {"anthropic": "Anthropic API", "bedrock": "Amazon Bedrock (IAM, no key)",
+              "openai": "OpenAI-compatible endpoint", "fake": "Simulated answers (dry run, no cost)",
+              "none": "None (non-AI baseline)"}
 STAGES = {
     "BROAD": "Whole chain", "USE": "Use: engines, combustion, emissions", "PROP": "Fuel properties and design",
     "SYS": "System level", "CHEM": "Chemical production", "BIO": "Biochemical production",
@@ -60,12 +73,11 @@ def now():
 
 # ---------------------------------------------------------------- settings
 SETTINGS = [
-    ("registration_doi", "OSF registration DOI", "text"),
-    ("registration_date", "Registration date", "date"),
     ("second_screener", "Second human screener", "text"),
     ("snapshot_release", "OpenAlex snapshot release used", "text"),
     ("pool_size", "Broad pool size (strategy 6)", "int"),
     ("cost_cap_usd", "Cost cap (US$)", "number"),
+    ("hashes_commit", "Public commits holding the lock and prompt hashes (links)", "text"),
     ("review_written", "Review section written from the frozen pipeline", "bool"),
     ("deposit_doi", "Data and code deposit DOI", "text"),
     ("submitted_date", "Submitted to the journal", "date"),
@@ -88,14 +100,24 @@ COLLECTIONS = {
                    ("rerun", "Re-run three months later", "bool", None, False), ("note", "Note", "longtext", None, False)]},
     "prompt_versions": {
         "label": "Prompt versions", "writer": "admin",
-        "fields": [("version", "Version", "text", None, True), ("text", "Prompt text", "longtext", None, True),
+        "fields": [("kind", "What it is for", "choice", PROMPT_KINDS, False),
+                   ("version", "Version", "text", None, True), ("text", "Prompt text", "longtext", None, True),
                    ("date", "Date", "date", None, True), ("dev_sensitivity", "Sensitivity on the development sample", "number", None, False),
                    ("frozen", "Frozen for the test runs", "bool", None, False), ("note", "What changed", "longtext", None, False)]},
     "models": {
         "label": "Models", "writer": "admin",
         "fields": [("name", "Model", "text", None, True), ("version_id", "Exact version identifier", "text", None, True),
-                   ("kind", "Kind", "choice", {"proprietary": "Proprietary", "open": "Open weights", "baseline": "Non-AI baseline"}, True),
-                   ("provider", "Provider or source", "text", None, False), ("access_date", "Access date", "date", None, False),
+                   ("kind", "Kind", "choice", {"proprietary": "Proprietary", "open": "Open weights", "embedding": "Embedding model (strategy 3)",
+                                                         "baseline": "Non-AI baseline"}, True),
+                   ("provider", "Provider or source", "text", None, False),
+                   ("api", "Connection the pipeline uses", "choice", MODEL_APIS, False),
+                   ("endpoint", "Endpoint URL (OpenAI-compatible only)", "url", None, False),
+                   ("secret", "Key: Secrets Manager name or environment variable (never the key itself)", "text", None, False),
+                   ("price_in", "Price per million input tokens (US$)", "number", None, False),
+                   ("price_out", "Price per million output tokens (US$)", "number", None, False),
+                   ("price_cache", "Price per million cached input tokens (US$)", "number", None, False),
+                   ("batch", "Use the provider's batch service (half price)", "bool", None, False),
+                   ("access_date", "Access date", "date", None, False),
                    ("settings", "Temperature, seed and other settings", "text", None, False),
                    ("rater", "Also rates the 254 domain reviews (model test)", "bool", None, False)]},
     "model_runs": {
@@ -105,7 +127,8 @@ COLLECTIONS = {
                    ("prompt_version", "Prompt version", "ref:prompt_versions", None, False),
                    ("status", "Status", "choice", {"planned": "Planned", "running": "Running", "done": "Done", "failed": "Failed"}, True),
                    ("finished", "Finished", "date", None, False), ("records_screened", "Records screened", "int", None, False),
-                   ("cost_usd", "Cost (US$)", "number", None, False), ("note", "Note", "longtext", None, False)]},
+                   ("cost_usd", "Cost (US$)", "number", None, False), ("tokens_in", "Input tokens", "int", None, False),
+                   ("tokens_out", "Output tokens", "int", None, False), ("note", "Note", "longtext", None, False)]},
     "claims": {
         "label": "Synthesis claims checked", "writer": "reviewer",
         "fields": [("run", "Model run", "ref:model_runs", None, False), ("claim", "Claim", "longtext", None, True),
@@ -122,7 +145,7 @@ COLLECTIONS = {
         "label": "Deviations from the protocol", "writer": "admin",
         "fields": [("date", "Date", "date", None, True), ("change", "Change", "longtext", None, True),
                    ("reason", "Reason", "longtext", None, True), ("effect", "Expected effect on the results", "longtext", None, True),
-                   ("amendment", "Registration amendment (DOI or link)", "text", None, False)]},
+                   ("record", "Where it is recorded (commit or link)", "text", None, False)]},
 }
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -216,6 +239,10 @@ def put_item(store, user, c, iid, body, **_):
     if old and spec["writer"] == "reviewer" and not user["admin"] and old.get("by") != user["email"]:
         raise StudyError(403, "only its author or an admin can change this item")
     obj = _clean(spec["fields"], body or {}, store)
+    names = {f[0] for f in spec["fields"]}
+    for k, v in (old or {}).items():  # keep what the pipeline added (outputs, ID counts, synthesis flag)
+        if k not in names and k not in ("id", "created", "updated", "by", "sha256"):
+            obj.setdefault(k, v)
     if c == "prompt_versions":
         obj["sha256"] = hashlib.sha256(obj["text"].encode("utf-8")).hexdigest()
         if old and old.get("frozen"):
@@ -566,6 +593,16 @@ def _st(done, total, started=None):
     return "not started"
 
 
+def list_jobs(store, user=None, **_):
+    """Pipeline runs, newest first: what each command did, when, and what it cost."""
+    keys = sorted((k for k in store.list_keys("study/jobs/") if k.endswith(".json")), reverse=True)[:200]
+    return [v for v in store.get_many(keys).values() if v]
+
+
+def get_connectors(store, user=None, **_):
+    return store.get_json("study/connectors.json") or {}
+
+
 def plan(store, user, **_):
     s = store.get_json("study/settings.json", {})
     qp = {q: queue_progress(store, q) for q in REFERENCE_QUEUES}
@@ -577,7 +614,9 @@ def plan(store, user, **_):
     searches = items(store, "search_runs")
     noms = items(store, "nominations")
     claims = items(store, "claims")
-    devs = items(store, "deviations")
+    jobs = list_jobs(store)
+    conn = get_connectors(store)
+    pstate = lambda name: store.get_json(f"study/pipeline/{name}.json") or {}
     llms = [m for m in models if m.get("kind") in ("proprietary", "open")]
     raters = [m for m in llms if m.get("rater")]
     llm_ids = {m["id"] for m in llms}
@@ -591,79 +630,111 @@ def plan(store, user, **_):
                 "detail": f"{p['both']} of {p['records']} {what} decided by both people · {p['final']} reconciled"
                           + (" · locked" if p["locked"] else "")}
 
+    def flag(v, missing):
+        return {"done": int(bool(v)), "total": 1, "detail": str(v) if v else missing}
+
     dom = qp[DOMAIN_Q]
     ai_done = dom.get("ai", {}) if dom["exists"] else {}
     n_ai = max(len(raters), len(ai_done), 1)
-    strategies_run = {x["strategy"] for x in searches if not x.get("rerun") and x.get("n_ids")}
-    s5_models = {x.get("model") for x in searches if x["strategy"] == "s5" and x.get("n_ids")}
-    s_done = len(strategies_run - {"s5"}) + (1 if llm_ids and llm_ids <= s5_models else 0)
-    runs_done = [r for r in runs if r.get("status") == "done" and r.get("model") in llm_ids]
-    base_done = [r for r in runs if r.get("status") == "done" and r.get("model") in base_ids]
-    frozen = [p for p in prompts if p.get("frozen")]
+    first = [x for x in searches if not x.get("rerun") and x.get("n_ids")]
+    by_strat = {x["strategy"] for x in first}
+    s5_models = {x.get("model") for x in first if x["strategy"] == "s5"}
+    kinds = Counter(p.get("kind") or "screening" for p in prompts)
+    scr_prompts = [p for p in prompts if (p.get("kind") or "screening") == "screening"]
+    frozen = [p for p in scr_prompts if p.get("frozen")]
     ref_lock = next((l for l in locks if l and l.get("name") == "reference"), None)
-    test_done = qp[TEST_Q]["exists"] and qp[TEST_Q]["records"] and qp[TEST_Q]["final"] >= qp[TEST_Q]["records"]
+    scr_runs = [r for r in runs if r.get("model") in llm_ids and r.get("status") == "done"]
+    base_done = [r for r in runs if r.get("status") == "done" and r.get("model") in base_ids]
+    with_extr = [r for r in scr_runs if r.get("stage") == "full-text"]
+    with_syn = [r for r in scr_runs if r.get("synthesis")]
     checked = [c for c in claims if c.get("verdict") not in (None, "unchecked")]
+    ok_conn = {k: v for k, v in (conn.get("results") or {}).items() if v.get("ok")}
+    enrich, ft, ver = pstate("enrich"), pstate("fulltext"), pstate("verify")
+    exports = [k for k in store.list_keys("study/exports/") if k.endswith(".json")]
+    n_llm = max(len(llms), 2)
 
-    steps = [
-        # phase, id, title, paper sections, progress
-        ("Reference set", "register", "Register the protocol on OSF", ["3.1"],
-         {"done": int(bool(s.get("registration_doi"))), "total": 1, "detail": s.get("registration_doi") or "registration DOI not recorded"}),
-        ("Reference set", "screener", "Name the second human screener", ["Title page", "CRediT"],
-         {"done": int(bool(s.get("second_screener"))), "total": 1, "detail": s.get("second_screener") or "not named yet"}),
-        ("Reference set", "domain", "Two people confirm the 254 candidate domain reviews", ["4.1"], qstep(DOMAIN_Q, "reviews")),
-        ("Reference set", "ai-rating", "AI raters rate the 254 candidate reviews (model test)", ["4.4"],
-         {"done": sum(ai_done.values()), "total": n_ai * dom.get("records", 0),
-          "detail": " · ".join(f"{k}: {v}" for k, v in ai_done.items()) or "no AI rating yet"}),
-        ("Reference set", "split", "Split confirmed reviews into seed and evaluation halves", ["4.1"],
-         {"done": int(bool(split)), "total": 1,
-          "detail": (f"seed {split['seed']}, drawn {split['drawn'][:10]}" if split else "waits for all 254 to be reconciled")}),
-        ("Reference set", "known", "Two people screen the works cited by the evaluation reviews", ["4.1", "4.3"], qstep(KNOWN_Q, "works")),
-        ("Reference set", "nominate", "Nominate known studies for stages with fewer than 20", ["4.1"],
-         {"done": sum(1 for n in noms if n.get("status") == "added"), "total": 0,
-          "detail": f"{len(noms)} nominated, {sum(1 for n in noms if n.get('status') == 'added')} added"}),
-        ("Searches and samples", "pool", "Count the broad pool and set the cost cap", ["3.6"],
-         {"done": int(bool(s.get("pool_size"))) + int(bool(s.get("cost_cap_usd"))), "total": 2,
-          "detail": f"pool {s.get('pool_size') or '—'} · cap US${s.get('cost_cap_usd') or '—'}"}),
-        ("Searches and samples", "search", "Run the six search strategies", ["4.1", "4.3"],
-         {"done": s_done, "total": 6, "detail": ", ".join(STRATEGIES[k].split('. ')[1] for k in sorted(strategies_run)) or "none run yet"}),
-        ("Searches and samples", "test", "Two people screen the test sample (1,000 records)", ["4.1", "4.4"], qstep(TEST_Q, "records")),
-        ("Searches and samples", "dev", "Two people screen the development sample (200 records)", ["3.6"], qstep(DEV_Q, "records")),
-        ("Searches and samples", "extract", "Two people extract 50 included studies", ["4.4"], qstep(EXTRACT_Q, "studies")),
-        ("Searches and samples", "lock", "Lock and deposit the human reference set", ["3.4"],
-         {"done": int(bool(ref_lock)), "total": 1,
-          "detail": f"SHA-256 {ref_lock['sha256'][:12]}… on {ref_lock['locked'][:10]}" if ref_lock else "not locked"}),
-        ("Prompt and models", "models", "Choose the two models (one proprietary, one open)", ["3.6"],
-         {"done": len({m['kind'] for m in llms}), "total": 2, "detail": ", ".join(f"{m['name']} {m['version_id']}" for m in llms) or "none chosen"}),
-        ("Prompt and models", "prompt", "Develop and freeze the prompt on the development sample", ["3.6"],
-         {"done": int(bool(frozen)), "total": 1, "started": bool(prompts),
-          "detail": (f"frozen: {frozen[-1]['version']} ({frozen[-1]['sha256'][:12]}…)" if frozen else f"{len(prompts)} versions, none frozen")}),
-        ("Prompt and models", "runs", "Run 36 reviews: 6 strategies × 2 models × 3 repeats", ["4.2", "4.3", "4.4"],
-         {"done": len(runs_done), "total": 36, "detail": f"{len(runs_done)} done, {sum(r.get('status') == 'running' for r in runs)} running"}),
-        ("Prompt and models", "baselines", "Score the two non-AI baselines", ["4.4"],
-         {"done": len(base_done), "total": 2, "detail": f"{len(base_done)} of 2"}),
-        ("Evaluation and review", "claims", "Check a sample of synthesis claims against their sources", ["4.4"],
-         {"done": len(checked), "total": len(claims), "detail": f"{len(checked)} of {len(claims)} checked"}),
-        ("Evaluation and review", "rerun", "Re-run strategies 1–3 three months later", ["4.5"],
-         {"done": len({x['strategy'] for x in searches if x.get('rerun') and x.get('n_ids')} & {'s1', 's2', 's3'}), "total": 3,
-          "detail": "after the first runs"}),
-        ("Evaluation and review", "outcomes", "Compute the outcomes", ["4.2", "4.3", "4.4", "4.5"],
-         {"done": int(bool(runs_done) and bool(test_done)) + int(len(runs_done) >= 36), "total": 2,
-          "detail": "available as soon as runs and the test sample are complete"}),
-        ("Evaluation and review", "review", "Write the review from the frozen pipeline", ["5"],
-         {"done": int(bool(s.get("review_written"))), "total": 1, "detail": "after the runs"}),
-        ("Reporting", "deviations", "Log every deviation from the protocol", ["Appendix B"],
-         {"done": len(devs), "total": 0, "detail": f"{len(devs)} logged"}),
-        ("Reporting", "deposit", "Deposit data and code", ["Data availability"],
-         {"done": int(bool(s.get("deposit_doi"))), "total": 1, "detail": s.get("deposit_doi") or "not deposited"}),
-        ("Reporting", "submit", "Submit to Renewable and Sustainable Energy Reviews", ["—"],
-         {"done": int(bool(s.get("submitted_date"))), "total": 1, "detail": s.get("submitted_date") or "not submitted"}),
-    ]
+    prog = {
+        "access": {"done": len(ok_conn), "total": max(len(conn.get("results") or {}), 4),
+                   "detail": (", ".join(f"{k} {'ok' if v.get('ok') else 'failing'}" for k, v in (conn.get("results") or {}).items())
+                              + f" (checked {conn.get('checked', '')[:10]})") if conn else "not checked yet: python -m pipeline check"},
+        "screener": flag(s.get("second_screener"), "not named yet"),
+        "models": {"done": len({m["kind"] for m in llms}), "total": 2,
+                   "detail": ", ".join(f"{m['name']} {m['version_id']}" for m in llms) or "none chosen"},
+        "domain": qstep(DOMAIN_Q, "reviews"),
+        "ai-rating": {"done": sum(ai_done.values()), "total": n_ai * dom.get("records", 0),
+                      "detail": " · ".join(f"{k}: {v}" for k, v in ai_done.items()) or "no AI rating yet"},
+        "split": {"done": int(bool(split)), "total": 1,
+                  "detail": (f"seed {split['seed']}, drawn {split['drawn'][:10]}" if split else "waits for all 254 to be reconciled")},
+        "cited": {"done": int(bool(qp[KNOWN_Q]["records"])), "total": 1,
+                  "detail": f"{qp[KNOWN_Q]['records']} works loaded" if qp[KNOWN_Q]["records"] else "not fetched yet"},
+        "known": qstep(KNOWN_Q, "works"),
+        "nominate": {"done": sum(1 for n in noms if n.get("status") == "added"), "total": 0,
+                     "detail": f"{len(noms)} nominated, {sum(1 for n in noms if n.get('status') == 'added')} added"},
+        "queries": {"done": sum(1 for k in ("query_s1", "query_s2", "query_s6") if kinds[k]), "total": 3,
+                    "detail": ", ".join(f"{PROMPT_KINDS[k]}: {kinds[k]} version(s)" for k in ("query_s1", "query_s2", "query_s6") if kinds[k]) or "none pushed yet"},
+        "search": {"done": len(by_strat & {"s1", "s2", "s4", "s6"}), "total": 4,
+                   "detail": ", ".join(f"{STRATEGIES[x['strategy']].split('. ')[1]}: {x['n_ids']:,}" for x in first if x["strategy"] in ("s1", "s2", "s4", "s6")) or "none run yet"},
+        "cap": {"done": int(bool(s.get("pool_size"))) + int(bool(s.get("cost_cap_usd"))), "total": 2,
+                "detail": f"pool {s.get('pool_size') or '—'} · cap US${s.get('cost_cap_usd') or '—'}"},
+        "llm-query": {"done": len(s5_models & llm_ids), "total": n_llm, "detail": f"{len(s5_models & llm_ids)} of {n_llm} models"},
+        "semantic": {"done": int("s3" in by_strat), "total": 1,
+                     "detail": next((f"{x['n_ids']:,} records" for x in first if x["strategy"] == "s3"), "not run yet")},
+        "enrich": {"done": enrich.get("checked", 0), "total": enrich.get("missing_before", 0) or (1 if enrich else 0),
+                   "status": "done" if enrich.get("finished") else None,
+                   "detail": f"{enrich.get('filled', 0):,} abstracts filled of {enrich.get('missing_before', 0):,} missing" if enrich else "not run yet"},
+        "samples": {"done": int(bool(qp[TEST_Q]["records"])) + int(bool(qp[DEV_Q]["records"])), "total": 2,
+                    "detail": f"test {qp[TEST_Q]['records']}, development {qp[DEV_Q]['records']}"},
+        "dev": qstep(DEV_Q, "records"),
+        "test": qstep(TEST_Q, "records"),
+        "prompt": {"done": int(any(p.get("dev_sensitivity") is not None for p in scr_prompts)), "total": 1, "started": bool(scr_prompts),
+                   "detail": f"{len(scr_prompts)} screening prompt version(s)" + (
+                       f"; best sensitivity on the development sample {max(p['dev_sensitivity'] for p in scr_prompts if p.get('dev_sensitivity') is not None):.2f}"
+                       if any(p.get("dev_sensitivity") is not None for p in scr_prompts) else "")},
+        "lock": {"done": int(bool(ref_lock)), "total": 1,
+                 "detail": f"reference labels SHA-256 {ref_lock['sha256'][:12]}… on {ref_lock['locked'][:10]}" if ref_lock else "not locked"},
+        "freeze": {"done": int(bool(frozen)) + int(bool(s.get("hashes_commit"))), "total": 2,
+                   "detail": " · ".join([f"screening prompt {frozen[-1]['version']} frozen ({frozen[-1]['sha256'][:12]}…)" if frozen else "prompts not frozen",
+                                         "hashes published" if s.get("hashes_commit") else "hash commit not recorded in Study facts"])},
+        "extract-ref": qstep(EXTRACT_Q, "studies"),
+        "screen": {"done": len(scr_runs), "total": 36,
+                   "detail": f"{len(scr_runs)} of 36 runs done, {sum(r.get('status') == 'running' for r in runs)} running"},
+        "baselines": {"done": len(base_done), "total": 2, "detail": f"{len(base_done)} of 2"},
+        "fulltext": {"done": ft.get("got", 0), "total": ft.get("wanted", 0),
+                     "detail": (f"{ft.get('got', 0):,} of {ft.get('wanted', 0):,} full texts; routes: "
+                                + ", ".join(f"{k} {v}" for k, v in (ft.get("routes") or {}).items())) if ft else "not run yet"},
+        "ft-extract": {"done": len(with_extr), "total": 36, "detail": f"{len(with_extr)} of 36 runs screened on full text"},
+        "synthesis": {"done": len(with_syn), "total": 36, "detail": f"{len(with_syn)} of 36 runs have a synthesis"},
+        "rerun": {"done": len({x["strategy"] for x in searches if x.get("rerun") and x.get("n_ids")} & {"s1", "s2", "s3"}), "total": 3,
+                  "detail": "at least three months after the first searches"},
+        "verify": {"done": int(bool(ver.get("finished"))), "total": 1,
+                   "detail": f"{ver.get('resolved', 0)} of {ver.get('dois', 0)} cited DOIs resolve; {ver.get('claims_drawn', 0)} claims drawn" if ver else "not run yet"},
+        "claims": {"done": len(checked), "total": len(claims), "detail": f"{len(checked)} of {len(claims)} checked"},
+        "write": flag(s.get("review_written"), "after the runs"),
+        "outcomes": {"done": int(bool(exports)), "total": 1, "started": bool(scr_runs),
+                     "detail": f"last export {sorted(exports)[-1].rsplit('/', 1)[-1][:-5]}" if exports else "the Outcomes page shows them live; the export adds bootstrap intervals"},
+        "deposit": flag(s.get("deposit_doi"), "not deposited"),
+        "submit": flag(s.get("submitted_date"), "not submitted"),
+    }
+    try:
+        from . import plan_spec
+    except ImportError:
+        import plan_spec
+    spec = plan_spec.with_costs(s.get("pool_size"))
+    last_job = {}
+    spent = Counter()
+    for j in jobs:
+        last_job.setdefault(j.get("item"), j)
+        if j.get("cost_usd"):
+            spent[j.get("item")] += j["cost_usd"]
     out = []
-    for phase, sid, title, paper, p in steps:
+    for x in spec["items"]:
+        p = prog[x["id"]]
         status = p.get("status") or (("ongoing" if p["done"] else "not started") if p["total"] == 0 else _st(p["done"], p["total"], p.get("started")))
-        out.append({"phase": phase, "id": sid, "title": title, "paper": paper, "done": p["done"], "total": p["total"],
-                    "status": status, "detail": p["detail"]})
-    counted = [x for x in out if x["id"] not in ("nominate", "deviations")]  # these two are ongoing logs, not steps
+        j = last_job.get(x["id"])
+        out.append({**x, "done": p["done"], "total": p["total"], "status": status, "detail": p["detail"],
+                    "spent_usd": round(spent[x["id"]], 2) if spent[x["id"]] else None,
+                    "last_job": {k: j.get(k) for k in ("command", "started", "finished", "status", "summary")} if j else None})
+    counted = [x for x in out if x["id"] != "nominate"]  # an ongoing log, not a step
     sections = {}
     for x in out:
         for sec in x["paper"]:
@@ -671,10 +742,13 @@ def plan(store, user, **_):
     paper = [{"section": sec, "ready": all(x["status"] in ("done", "ongoing") for x in xs),
               "waiting_for": [x["title"] for x in xs if x["status"] not in ("done", "ongoing")]}
              for sec, xs in sections.items() if sec != "—"]
-    order = ["Title page", "3.1", "3.4", "3.6", "4.1", "4.2", "4.3", "4.4", "4.5", "5", "CRediT", "Data availability", "Appendix B"]
+    order = ["Title page", "3.4", "3.5", "3.6", "4.1", "4.2", "4.3", "4.4", "4.5", "5", "6", "7", "CRediT", "Data availability"]
     paper.sort(key=lambda x: order.index(x["section"]) if x["section"] in order else 99)
-    return {"steps": out, "done_steps": sum(x["status"] == "done" for x in counted), "counted_steps": len(counted),
-            "paper": paper, "settings": s, "queues": qp, "updated": now()}
+    return {"steps": out, "columns": spec["columns"], "phases": spec["phases"], "critical_path": spec["critical_path"],
+            "cost_total": spec["cost_total"], "spent_usd": round(sum(spent.values()), 2),
+            "cost_cap_usd": s.get("cost_cap_usd"), "assumptions": spec["assumptions"],
+            "done_steps": sum(x["status"] == "done" for x in counted), "counted_steps": len(counted),
+            "paper": paper, "settings": s, "queues": qp, "connectors": conn, "updated": now()}
 
 
 ROUTES = [
@@ -691,4 +765,6 @@ ROUTES = [
     ("GET", r"^/api/study/locks$", list_locks),
     ("PUT", r"^/api/study/locks/(?P<name>[a-z0-9-]+)$", put_lock),
     ("GET", r"^/api/study/outcomes$", outcomes),
+    ("GET", r"^/api/study/jobs$", list_jobs),
+    ("GET", r"^/api/study/connectors$", get_connectors),
 ]

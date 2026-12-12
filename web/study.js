@@ -7,43 +7,86 @@ const pct = (d, t) => (t ? Math.min(100, Math.round((100 * d) / t)) : 0);
 let SCHEMA = null;
 async function schema() { return SCHEMA || (SCHEMA = await api("GET", "/api/study/schema")); }
 
-/* ---------------- home: research progress ---------------- */
+/* ---------------- home: research progress, as the work plan's timeline ---------------- */
+const ACTOR = { human: "Human", script: "Script", ai: "AI" };
+const money = (v) => (v == null ? "—" : `US$${Number(v).toLocaleString("en-US", { maximumFractionDigits: v < 10 ? 2 : 0 })}`);
+function barStyle(actors) {
+  if (actors.length === 1) return `background:var(--${actors[0]})`;
+  const [a, b] = actors;
+  return `background:repeating-linear-gradient(135deg,var(--${a}) 0 7px,var(--${b}) 7px 14px)`;
+}
+
 async function viewHome() {
   const [p, qs] = await Promise.all([api("GET", "/api/study/plan"), api("GET", "/api/queues")]);
-  const phases = [...new Set(p.steps.map((s) => s.phase))];
-  const next = p.steps.filter((s) => s.status === "in progress").concat(p.steps.filter((s) => s.status === "not started")).slice(0, 3);
+  const next = p.steps.filter((s) => s.status === "in progress").concat(
+    p.steps.filter((s) => s.status === "not started" && s.after.every((a) => p.steps.find((x) => x.id === a).status === "done"))).slice(0, 4);
   const ready = p.paper.filter((x) => x.ready).length;
   const mine = qs.filter((q) => q.total && q.mine_done < q.total && !q.locked);
+  const byId = Object.fromEntries(p.steps.map((s) => [s.id, s]));
+  const crit = new Set(p.critical_path);
+  const W = (n) => `${(100 * n) / p.columns}%`;
+  const row = (s) => `
+    <div class="grow ${crit.has(s.id) ? "crit" : ""}" data-id="${esc(s.id)}" tabindex="0" role="button" aria-expanded="false">
+      <div class="glabel"><span class="dot ${s.status.replace(" ", "-")}" title="${esc(STATUS_LABEL[s.status])}"></span>
+        <span class="gtitle">${esc(s.title)}</span>
+        <span class="actors">${s.actors.map((a) => `<span class="actor ${a}">${ACTOR[a]}</span>`).join("")}</span></div>
+      <div class="gtrack" style="--col:${100 / p.columns}%">
+        <div class="gbar" style="left:${W(s.start)};width:${W(s.end - s.start)};${barStyle(s.actors)};--f:${s.status === "done" ? 100 : s.total ? pct(s.done, s.total) : 0}%"
+          title="${esc(STATUS_LABEL[s.status])}${s.total ? ` · ${s.done} of ${s.total}` : ""}"></div>
+        ${s.cost ? `<span class="gcost" style="left:calc(${W(s.end)} + 4px)">${esc(s.cost.label)}${s.spent_usd ? ` · spent ${money(s.spent_usd)}` : ""}</span>` : ""}
+      </div>
+    </div>
+    <div class="gdetail" id="gd-${esc(s.id)}" hidden>
+      <div><b>${esc(STATUS_LABEL[s.status])}</b>${s.total ? ` · ${s.done} of ${s.total}` : ""} · ${esc(s.detail)}</div>
+      <div><span class="muted">How:</span> <code>${esc(s.how)}</code></div>
+      ${s.after.length ? `<div><span class="muted">Waits for:</span> ${s.after.map((a) => esc(byId[a].title)).join("; ")}</div>` : ""}
+      ${s.cost ? `<div><span class="muted">Estimated AI cost:</span> ${esc(s.cost.label)}${s.spent_usd ? ` · spent so far ${money(s.spent_usd)}` : ""}</div>` : ""}
+      ${s.last_job ? `<div><span class="muted">Last run:</span> <code>${esc(s.last_job.command)}</code> · ${esc(s.last_job.status)} ·
+        ${esc((s.last_job.finished || s.last_job.started || "").replace("T", " ").slice(0, 16))} UTC${s.last_job.summary ? ` · ${esc(s.last_job.summary)}` : ""}</div>` : ""}
+      <div><span class="muted">Feeds the paper:</span> ${s.paper.filter((x) => x !== "—").map((x) => `<span class="tag">§ ${esc(x)}</span>`).join(" ") || "—"}</div>
+    </div>`;
   $("#view").innerHTML = `
     <div class="qrow"><div><h1 style="margin-bottom:.2rem">Research progress</h1>
       <div class="muted">LLM-guided PRISMA review on OpenAlex · for Renewable and Sustainable Energy Reviews
         ${p.settings.paper_url ? ` · <a href="${esc(p.settings.paper_url)}" target="_blank" rel="noopener">Paper draft</a>` : ""}</div></div>
       ${ME.admin ? `<button id="facts">Study facts</button>` : ""}</div>
     <div class="summary">
-      <div class="big"><b>${p.done_steps}</b> of ${p.counted_steps} steps done
+      <div class="big"><b>${p.done_steps}</b> of ${p.counted_steps} work items done
         <div class="bar thick"><span style="width:${pct(p.done_steps, p.counted_steps)}%"></span></div></div>
       <div class="big"><b>${ready}</b> of ${p.paper.length} paper sections have their inputs
         <div class="bar thick"><span style="width:${pct(ready, p.paper.length)}%"></span></div></div>
-      <div><div class="muted small">Next</div>${next.map((s) => `<div>• ${esc(s.title)}</div>`).join("") || "Nothing left"}</div>
+      <div><div class="muted small">AI cost</div><div>estimate ${esc(p.cost_total.label)}</div>
+        <div class="small">spent ${money(p.spent_usd)} · cap ${money(p.cost_cap_usd)}</div>
+        <div class="muted small">pool of ${Number(p.settings.pool_size || p.assumptions.pool).toLocaleString("en-US")} records${p.settings.pool_size ? "" : " (assumed)"}</div></div>
     </div>
+    <div class="card"><div class="muted small">Next</div>${next.map((s) => `<div>• ${esc(s.title)} <span class="actors">${s.actors.map((a) => `<span class="actor ${a}">${ACTOR[a]}</span>`).join("")}</span></div>`).join("") || "Nothing left"}</div>
     ${ME.reviewer && mine.length ? `<div class="card"><div class="small muted">Your screening</div>${mine.map((q) =>
       `<div class="qrow" style="margin-top:.4rem"><span>${esc(q.title)} — ${q.mine_done} of ${q.total}</span>
         <button class="primary" onclick="location.hash='#/q/${q.id}/screen'">Continue</button></div>`).join("")}</div>` : ""}
-    ${phases.map((ph, i) => `
-      <h2>${i + 1}. ${esc(ph)}</h2>
-      <div class="card steps-card">${p.steps.filter((s) => s.phase === ph).map((s) => `
-        <div class="srow">
-          <span class="dot ${s.status.replace(" ", "-")}" title="${esc(STATUS_LABEL[s.status])}"></span>
-          <div class="stitle">${esc(s.title)}<div class="muted small">${esc(s.detail)}</div></div>
-          <div class="sprog">${s.total ? `<div class="bar"><span style="width:${pct(s.done, s.total)}%"></span></div>
-            <div class="small muted">${s.done} / ${s.total}</div>` : `<div class="small muted">${s.status === "ongoing" ? s.done : "—"}</div>`}</div>
-          <div class="spaper">${s.paper.filter((x) => x !== "—").map((x) => `<span class="tag">§ ${esc(x)}</span>`).join(" ")}</div>
-        </div>`).join("")}</div>`).join("")}
+    <h2>Work plan</h2>
+    <div class="card gantt">
+      <div class="glegend"><span class="actor human">Human</span> <span class="actor script">Script</span> <span class="actor ai">AI</span>
+        <span class="muted small">· bars that share a column can run in parallel · no dates · the filled part is done ·
+        <span class="critkey"></span> critical path · click a row for how to do it</span></div>
+      ${p.phases.map((ph) => `<div class="gphase">${esc(ph)}</div>${p.steps.filter((s) => s.phase === ph).map(row).join("")}`).join("")}
+      <div class="muted small" style="margin-top:.6rem">AI cost estimates: list prices of 12 Dec 2026 for a proprietary model through a batch
+        service with the prompt cached (Claude Sonnet 5.5) and an open-weight model on Amazon Bedrock (Qwen3 Next 80B to DeepSeek v3.2);
+        about ${p.assumptions.prompt_tokens.toLocaleString("en-US")} prompt tokens, ${p.assumptions.record_tokens} per abstract,
+        ${p.assumptions.fulltext_tokens.toLocaleString("en-US")} per full text, ${p.assumptions.repeats} repeats. Screening grows with the pool.</div>
+    </div>
     <h2>Paper sections and what they wait for</h2>
     <div class="card"><table><tr><th>Section</th><th>Status</th><th>Waits for</th></tr>
       ${p.paper.map((x) => `<tr><td>${esc(x.section)}</td><td>${x.ready ? `<span class="tag include">inputs ready</span>` : `<span class="tag unsure">placeholder</span>`}</td>
         <td class="small">${x.waiting_for.map(esc).join("; ") || "—"}</td></tr>`).join("")}</table></div>
-    <p class="muted small">Updated ${esc(p.updated.replace("T", " ").slice(0, 16))} UTC. Counts come from the stored decisions and study records; nobody's decisions are shown here.</p>`;
+    ${p.connectors && p.connectors.results ? `<h2>Connectors</h2><div class="card small">${Object.entries(p.connectors.results).map(([k, v]) =>
+      `<div><span class="tag ${v.ok ? "include" : "exclude"}">${v.ok ? "works" : "failing"}</span> ${esc(k)} <span class="muted">${esc(v.detail)}</span></div>`).join("")}
+      <div class="muted">Checked ${esc(p.connectors.checked.replace("T", " ").slice(0, 16))} UTC with <code>python -m pipeline check</code></div></div>` : ""}
+    <p class="muted small">Updated ${esc(p.updated.replace("T", " ").slice(0, 16))} UTC. Counts come from the stored decisions, study records and pipeline job log; nobody's decisions are shown here.</p>`;
+  document.querySelectorAll(".grow").forEach((r) => {
+    const toggle = () => { const d = $(`#gd-${r.dataset.id}`); d.hidden = !d.hidden; r.setAttribute("aria-expanded", String(!d.hidden)); };
+    r.onclick = toggle;
+    r.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } };
+  });
   if ($("#facts")) $("#facts").onclick = () => editSettings(p.settings);
 }
 
@@ -88,7 +131,7 @@ async function openForm(title, fields, cur, onSave) {
 }
 function itemLabel(c, it) {
   if (c === "models") return `${it.name} ${it.version_id}`;
-  if (c === "prompt_versions") return `${it.version}${it.frozen ? " (frozen)" : ""}`;
+  if (c === "prompt_versions") return `${it.kind || "screening"} ${it.version}${it.frozen ? " (frozen)" : ""}`;
   if (c === "model_runs") return `${it.strategy} · ${it.model} · repeat ${it.repeat}`;
   return it.title || it.name || it.id;
 }
@@ -134,13 +177,13 @@ async function viewStudy(tab) {
 }
 const STUDY_HELP = {
   search_runs: "One record per strategy run (strategy 5 once per model). Attach the retrieved OpenAlex IDs so the samples can be drawn and recall computed. Mark re-runs three months later as re-runs.",
-  models: "The models under test (one proprietary, one open weights), the two non-AI baselines, and any model that also rates the 254 domain reviews.",
-  prompt_versions: "Every prompt version developed on the development sample. The text is hashed on save; a frozen version cannot be changed.",
+  models: "The models under test (one proprietary, one open weights), the embedding model of strategy 3 (id: embedding), the two non-AI baselines, and any model that also rates the 254 domain reviews. The connection and prices drive the pipeline; keys stay in Secrets Manager or the environment.",
+  prompt_versions: "Every version of every prompt and query, pushed from the repository's prompts/ folder (python -m pipeline prompt push). The text is hashed on save; a frozen version cannot be changed.",
   model_runs: "One record per run: 6 strategies × 2 models × 3 repeats, plus the baselines. Attach the run's outputs to compute the outcomes.",
   nominations: "Known studies nominated for stages with fewer than 20 known studies, before any search runs.",
   claims: "A random sample of synthesis claims, checked against the papers they cite.",
   decision_log: "Decisions on the method, in plain words, with their dates.",
-  deviations: "Every change after registration, with its reason and expected effect. Reported in Appendix B of the paper.",
+  deviations: "Every change to the protocol after the lock, with its reason and expected effect. Reported in Appendix B of the paper.",
 };
 function parseIds(text) {
   const t = text.trim();

@@ -1,0 +1,2 @@
+# TODO: strategy 6 broad filter. OpenAlex parameters, for example:
+# filter=topics.id:T10476|T11536|...,publication_year:2000-2026,type:article

@@ -1,0 +1,2 @@
+# TODO: strategy 2 keyword-topic query. OpenAlex parameters with topics.id and keywords.id filters, for example:
+# filter=topics.id:T10476|T11536,keywords.id:keywords/machine-learning,publication_year:2000-2026,type:article
