@@ -17,12 +17,13 @@ import time
 from collections import defaultdict
 
 try:
-    from . import mcp, oauth, stats, tree as dtree
+    from . import mcp, oauth, stats, study, tree as dtree
     from .store import from_env
 except ImportError:  # Lambda: files sit at the package root
     import mcp
     import oauth
     import stats
+    import study
     import tree as dtree
     from store import from_env
 
@@ -92,6 +93,8 @@ def validate_decision(cfg, body):
     dec = body.get("decision")
     if dec not in [o["value"] for o in cfg["options"]]:
         raise HttpError(400, "decision must be one of the queue's options")
+    if cfg.get("kind") == "extraction":
+        return (dec, validate_extraction(cfg, dec, body.get("fields") or {}), str(body.get("note") or "")[:2000], None)
     fields = {}
     for name, spec in cfg.get("fields", {}).items():
         val = (body.get("fields") or {}).get(name)
@@ -120,6 +123,27 @@ def validate_decision(cfg, body):
     return dec, fields, note, path
 
 
+def validate_extraction(cfg, dec, raw):
+    """Extraction queues: each field is {value, quote}; required fields need a value when the study is extracted."""
+    out = {}
+    for f in cfg.get("extract_fields", []):
+        v = raw.get(f["name"]) or {}
+        if not isinstance(v, dict):
+            v = {"value": v}
+        val, quote = str(v.get("value") or "").strip()[:2000], str(v.get("quote") or "").strip()[:2000]
+        if f.get("type") == "single" and val and val not in f.get("options", []):
+            raise HttpError(400, f"{f['label']}: not one of the allowed values")
+        if dec == "extracted" and f.get("required") and not val:
+            raise HttpError(400, f"{f['label']} is required")
+        out[f["name"]] = {"value": val or None, "quote": quote or None}
+    return out
+
+
+def refuse_if_locked(store, q):
+    if study.is_locked(store, q):
+        raise HttpError(409, "this queue is part of the locked reference set; no further changes")
+
+
 # ---------- endpoints ----------
 
 def me(store, user, **_):
@@ -135,7 +159,10 @@ def list_queues(store, user, **_):
             cfg, recs = load_queue(store, q)
             mine = my_decided_ids(store, q, user["sub"]) if user["reviewer"] else set()
             out.append({"id": q, "title": cfg["title"], "description": cfg.get("description", ""),
-                        "total": len(recs), "mine_done": len(mine & {r["id"] for r in recs})})
+                        "kind": cfg.get("kind", "screening"), "order_key": cfg.get("order_key", 99),
+                        "total": len(recs), "mine_done": len(mine & {r["id"] for r in recs}),
+                        "locked": study.is_locked(store, q)})
+    out.sort(key=lambda x: (x["order_key"], x["id"]))
     return out
 
 
@@ -143,7 +170,7 @@ def get_queue(store, user, q, **_):
     cfg, recs = load_queue(store, q)
     mine = my_decided_ids(store, q, user["sub"])
     return {**cfg, "id": q, "total": len(recs), "mine_done": len(mine & {r["id"] for r in recs}),
-            "order": [r["id"] for r in recs], "mine": sorted(mine),
+            "order": [r["id"] for r in recs], "mine": sorted(mine), "locked": study.is_locked(store, q),
             "guide": store.get_json(f"queues/{q}/guide.json")}
 
 
@@ -177,6 +204,7 @@ def put_decision(store, user, q, rid, body, **_):
         raise HttpError(404, "no such record")
     if store.get_json(f"queues/{q}/final/{rid}.json") is not None:
         raise HttpError(409, "this record is already reconciled")
+    refuse_if_locked(store, q)
     dec, fields, note, path = validate_decision(cfg, body)
     obj = {"decision": dec, "fields": fields, "note": note, "path": path, "reviewer": user["email"],
            "sub": user["sub"], "ts": now()}
@@ -226,6 +254,7 @@ def put_final(store, user, q, rid, body, **_):
     d = all_decisions(store, q).get(rid, {})
     if len(humans(d)) < cfg.get("reviewers_required", 2):
         raise HttpError(409, "not all human reviewers have decided this record")
+    refuse_if_locked(store, q)
     dec, fields, note, _ = validate_decision(cfg, body)
     obj = {"decision": dec, "fields": fields, "note": note, "by": user["email"], "ts": now(),
            "basis": {v["reviewer"]: v["decision"] for v in d.values()}}
@@ -290,6 +319,8 @@ def queue_stats(store, user, q, **_):
 
 
 def fmt(v):
+    if isinstance(v, dict):  # extraction field
+        return v.get("value") or ""
     return ";".join(v) if isinstance(v, list) else (v or "")
 
 
@@ -337,13 +368,16 @@ ROUTES = [
 
 
 def dispatch(store, user, method, path, query, body):
-    for m, pat, fn in ROUTES:
+    for m, pat, fn in ROUTES + study.ROUTES:
         mt = re.match(pat, path)
         if mt and m == method:
             kw = mt.groupdict()
             if "rid" in kw and not RID.match(kw["rid"]):
                 raise HttpError(404, "no such record")
-            return fn(store, user, query=query or {}, body=body or {}, **kw)
+            try:
+                return fn(store, user, query=query or {}, body=body or {}, **kw)
+            except study.StudyError as e:
+                raise HttpError(e.status, e.msg)
     raise HttpError(404, "not found")
 
 

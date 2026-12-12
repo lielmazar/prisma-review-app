@@ -1,0 +1,296 @@
+/* Study pages: research progress (home), study records, outcomes, and the extraction forms.
+   Loaded after app.js; uses its helpers ($, esc, api, toast, ME, setGuide). */
+"use strict";
+
+const STATUS_LABEL = { "done": "Done", "in progress": "In progress", "not started": "Not started", "ongoing": "Ongoing" };
+const pct = (d, t) => (t ? Math.min(100, Math.round((100 * d) / t)) : 0);
+let SCHEMA = null;
+async function schema() { return SCHEMA || (SCHEMA = await api("GET", "/api/study/schema")); }
+
+/* ---------------- home: research progress ---------------- */
+async function viewHome() {
+  const [p, qs] = await Promise.all([api("GET", "/api/study/plan"), api("GET", "/api/queues")]);
+  const phases = [...new Set(p.steps.map((s) => s.phase))];
+  const next = p.steps.filter((s) => s.status === "in progress").concat(p.steps.filter((s) => s.status === "not started")).slice(0, 3);
+  const ready = p.paper.filter((x) => x.ready).length;
+  const mine = qs.filter((q) => q.total && q.mine_done < q.total && !q.locked);
+  $("#view").innerHTML = `
+    <div class="qrow"><div><h1 style="margin-bottom:.2rem">Research progress</h1>
+      <div class="muted">LLM-guided PRISMA review on OpenAlex · for Renewable and Sustainable Energy Reviews
+        ${p.settings.paper_url ? ` · <a href="${esc(p.settings.paper_url)}" target="_blank" rel="noopener">Paper draft</a>` : ""}</div></div>
+      ${ME.admin ? `<button id="facts">Study facts</button>` : ""}</div>
+    <div class="summary">
+      <div class="big"><b>${p.done_steps}</b> of ${p.counted_steps} steps done
+        <div class="bar thick"><span style="width:${pct(p.done_steps, p.counted_steps)}%"></span></div></div>
+      <div class="big"><b>${ready}</b> of ${p.paper.length} paper sections have their inputs
+        <div class="bar thick"><span style="width:${pct(ready, p.paper.length)}%"></span></div></div>
+      <div><div class="muted small">Next</div>${next.map((s) => `<div>• ${esc(s.title)}</div>`).join("") || "Nothing left"}</div>
+    </div>
+    ${ME.reviewer && mine.length ? `<div class="card"><div class="small muted">Your screening</div>${mine.map((q) =>
+      `<div class="qrow" style="margin-top:.4rem"><span>${esc(q.title)} — ${q.mine_done} of ${q.total}</span>
+        <button class="primary" onclick="location.hash='#/q/${q.id}/screen'">Continue</button></div>`).join("")}</div>` : ""}
+    ${phases.map((ph, i) => `
+      <h2>${i + 1}. ${esc(ph)}</h2>
+      <div class="card steps-card">${p.steps.filter((s) => s.phase === ph).map((s) => `
+        <div class="srow">
+          <span class="dot ${s.status.replace(" ", "-")}" title="${esc(STATUS_LABEL[s.status])}"></span>
+          <div class="stitle">${esc(s.title)}<div class="muted small">${esc(s.detail)}</div></div>
+          <div class="sprog">${s.total ? `<div class="bar"><span style="width:${pct(s.done, s.total)}%"></span></div>
+            <div class="small muted">${s.done} / ${s.total}</div>` : `<div class="small muted">${s.status === "ongoing" ? s.done : "—"}</div>`}</div>
+          <div class="spaper">${s.paper.filter((x) => x !== "—").map((x) => `<span class="tag">§ ${esc(x)}</span>`).join(" ")}</div>
+        </div>`).join("")}</div>`).join("")}
+    <h2>Paper sections and what they wait for</h2>
+    <div class="card"><table><tr><th>Section</th><th>Status</th><th>Waits for</th></tr>
+      ${p.paper.map((x) => `<tr><td>${esc(x.section)}</td><td>${x.ready ? `<span class="tag include">inputs ready</span>` : `<span class="tag unsure">placeholder</span>`}</td>
+        <td class="small">${x.waiting_for.map(esc).join("; ") || "—"}</td></tr>`).join("")}</table></div>
+    <p class="muted small">Updated ${esc(p.updated.replace("T", " ").slice(0, 16))} UTC. Counts come from the stored decisions and study records; nobody's decisions are shown here.</p>`;
+  if ($("#facts")) $("#facts").onclick = () => editSettings(p.settings);
+}
+
+async function editSettings(cur) {
+  const sc = await schema();
+  openForm("Study facts", sc.settings.map((f) => ({ ...f, required: false })), cur, async (vals) => {
+    await api("PUT", "/api/study/settings", vals); toast("Saved"); viewHome();
+  });
+}
+
+/* ---------------- generic form in the dialog ---------------- */
+function fieldHtml(f, v) {
+  const id = `f_${f.name}`;
+  const lab = `<label for="${id}">${esc(f.label)}${f.required ? " *" : ""}</label>`;
+  if (f.type === "longtext") return `${lab}<textarea id="${id}" rows="4">${esc(v ?? "")}</textarea>`;
+  if (f.type === "bool") return `<label class="check"><input type="checkbox" id="${id}" ${v ? "checked" : ""}> ${esc(f.label)}</label>`;
+  if (f.type === "choice") return `${lab}<select id="${id}"><option value=""></option>${Object.entries(f.options).map(([k, l]) =>
+    `<option value="${esc(k)}" ${k === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  if (f.type && f.type.startsWith("ref:")) return `${lab}<select id="${id}" data-ref="${esc(f.type.slice(4))}" data-v="${esc(v ?? "")}"><option value=""></option></select>`;
+  const t = { date: "date", int: "number", number: "number", url: "url" }[f.type] || "text";
+  return `${lab}<input id="${id}" type="${t}" ${f.type === "number" ? 'step="any"' : ""} value="${esc(v ?? "")}">`;
+}
+async function openForm(title, fields, cur, onSave) {
+  const box = $("#help");
+  $("#help-title").textContent = title;
+  $("#help-src").textContent = "";
+  $("#help-nav").innerHTML = "";
+  $("#help-card").innerHTML = `<form id="sform" class="sform">${fields.map((f) => `<div>${fieldHtml(f, (cur || {})[f.name])}</div>`).join("")}
+    <div class="nav2"><span class="muted small">* required</span><button class="primary" type="submit">Save</button></div></form>`;
+  for (const sel of document.querySelectorAll("#sform select[data-ref]")) {
+    const items = await api("GET", `/api/study/c/${sel.dataset.ref}`);
+    sel.innerHTML += items.map((it) => `<option value="${esc(it.id)}" ${it.id === sel.dataset.v ? "selected" : ""}>${esc(itemLabel(sel.dataset.ref, it))}</option>`).join("");
+  }
+  box.classList.add("form");
+  box.hidden = false;
+  $("#sform").onsubmit = async (e) => {
+    e.preventDefault();
+    const vals = {};
+    fields.forEach((f) => { const el = $(`#f_${f.name}`); vals[f.name] = f.type === "bool" ? el.checked : el.value; });
+    try { await onSave(vals); box.hidden = true; } catch (err) { toast(err.message); }
+  };
+}
+function itemLabel(c, it) {
+  if (c === "models") return `${it.name} ${it.version_id}`;
+  if (c === "prompt_versions") return `${it.version}${it.frozen ? " (frozen)" : ""}`;
+  if (c === "model_runs") return `${it.strategy} · ${it.model} · repeat ${it.repeat}`;
+  return it.title || it.name || it.id;
+}
+
+/* ---------------- study records ---------------- */
+const TABS = ["search_runs", "models", "prompt_versions", "model_runs", "nominations", "claims", "decision_log", "deviations"];
+async function viewStudy(tab) {
+  tab = TABS.includes(tab) ? tab : "search_runs";
+  const sc = await schema();
+  const spec = sc.collections[tab];
+  const [rows, split, locks] = await Promise.all([api("GET", `/api/study/c/${tab}`), api("GET", "/api/study/split"), api("GET", "/api/study/locks")]);
+  const canWrite = ME.admin || (spec.writer === "reviewer" && ME.reviewer);
+  const shown = spec.fields.filter((f) => f.type !== "longtext" || ["claim", "text", "change"].includes(f.name)).slice(0, 6);
+  const cell = (f, v) => {
+    if (v == null || v === "") return "";
+    if (f.type === "choice") return esc(f.options[v] || v);
+    if (f.type === "bool") return v ? "yes" : "";
+    return esc(String(v).length > 90 ? String(v).slice(0, 90) + "…" : v);
+  };
+  $("#view").innerHTML = `
+    <h1>Study records</h1>
+    <div class="tabs">${TABS.map((t) => `<a href="#/study/${t}" class="${t === tab ? "sel" : ""}">${esc(sc.collections[t].label)}</a>`).join("")}
+      <a href="#/study/split" class="${tab === "split" ? "sel" : ""}">Split and lock</a></div>
+    <div class="card">
+      <div class="qrow"><div class="muted small">${rows.length} records · ${spec.writer === "admin" ? "admins add and edit" : "reviewers add; authors and admins edit"} · every change is logged</div>
+        ${canWrite ? `<button class="primary" id="add">Add</button>` : ""}</div>
+      <table><tr>${shown.map((f) => `<th>${esc(f.label)}</th>`).join("")}<th></th></tr>
+        ${rows.map((r, i) => `<tr>${shown.map((f) => `<td>${cell(f, r[f.name])}</td>`).join("")}
+          <td class="small">${tab === "search_runs" && ME.admin ? `<a href="#" data-ids="${i}">IDs${r.n_ids ? ` (${r.n_ids})` : ""}</a> · ` : ""}
+            ${tab === "model_runs" && ME.admin ? `<a href="#" data-out="${i}">Outputs${r.outputs ? " ✓" : ""}</a> · ` : ""}
+            ${tab === "prompt_versions" && r.sha256 ? `<span class="path" title="SHA-256">${esc(r.sha256.slice(0, 10))}</span> · ` : ""}
+            ${canWrite ? `<a href="#" data-edit="${i}">Edit</a>` : ""}</td></tr>`).join("") || `<tr><td colspan="${shown.length + 1}" class="muted">None yet.</td></tr>`}
+      </table></div>
+    <p class="muted small">${esc(STUDY_HELP[tab] || "")}</p>`;
+  const save = (id) => async (vals) => { await api("PUT", `/api/study/c/${tab}/${id}`, vals); toast("Saved"); viewStudy(tab); };
+  if ($("#add")) $("#add").onclick = () => openForm(`Add: ${spec.label}`, spec.fields, {}, save("new"));
+  document.querySelectorAll("[data-edit]").forEach((a) => a.onclick = (e) => { e.preventDefault(); const r = rows[+a.dataset.edit]; openForm(`Edit: ${spec.label}`, spec.fields, r, save(r.id)); });
+  document.querySelectorAll("[data-ids]").forEach((a) => a.onclick = (e) => { e.preventDefault(); uploadFile(`Work IDs for this search run`, "One OpenAlex ID or DOI per line, or a JSON list.",
+    async (text) => { const ids = parseIds(text); const r = await api("PUT", `/api/study/c/search_runs/${rows[+a.dataset.ids].id}/ids`, { ids }); toast(`${r.n} IDs stored`); viewStudy(tab); }); });
+  document.querySelectorAll("[data-out]").forEach((a) => a.onclick = (e) => { e.preventDefault(); uploadFile(`Outputs of this model run`,
+    'JSON: {"screening": {"ts-00001": "include", ...}, "included": ["W123", "10.1016/..."], "extraction": {"ex-001": {"fuel": "...", ...}}}',
+    async (text) => { const r = await api("PUT", `/api/study/c/model_runs/${rows[+a.dataset.out].id}/outputs`, JSON.parse(text)); toast(`Stored: ${r.screening} decisions, ${r.included} included, ${r.extraction} extractions`); viewStudy(tab); }); });
+}
+const STUDY_HELP = {
+  search_runs: "One record per strategy run (strategy 5 once per model). Attach the retrieved OpenAlex IDs so the samples can be drawn and recall computed. Mark re-runs three months later as re-runs.",
+  models: "The models under test (one proprietary, one open weights), the two non-AI baselines, and any model that also rates the 254 domain reviews.",
+  prompt_versions: "Every prompt version developed on the development sample. The text is hashed on save; a frozen version cannot be changed.",
+  model_runs: "One record per run: 6 strategies × 2 models × 3 repeats, plus the baselines. Attach the run's outputs to compute the outcomes.",
+  nominations: "Known studies nominated for stages with fewer than 20 known studies, before any search runs.",
+  claims: "A random sample of synthesis claims, checked against the papers they cite.",
+  decision_log: "Decisions on the method, in plain words, with their dates.",
+  deviations: "Every change after registration, with its reason and expected effect. Reported in Appendix B of the paper.",
+};
+function parseIds(text) {
+  const t = text.trim();
+  if (t.startsWith("[")) return JSON.parse(t);
+  return t.split(/[\s,;]+/).filter(Boolean);
+}
+function uploadFile(title, help, onText) {
+  $("#help-title").textContent = title; $("#help-nav").innerHTML = ""; $("#help-src").textContent = "";
+  $("#help-card").innerHTML = `<p class="muted">${esc(help)}</p><input type="file" id="upf"><p class="muted small">or paste:</p>
+    <textarea id="upt" rows="8"></textarea><div class="nav2"><span></span><button class="primary" id="upgo">Store</button></div>`;
+  $("#help").classList.add("form");
+  $("#help").hidden = false;
+  $("#upgo").onclick = async () => {
+    try {
+      const f = $("#upf").files[0];
+      await onText(f ? await f.text() : $("#upt").value);
+      $("#help").hidden = true;
+    } catch (e) { toast(e.message); }
+  };
+}
+
+async function viewSplit() {
+  const [split, locks, plan] = await Promise.all([api("GET", "/api/study/split"), api("GET", "/api/study/locks"), api("GET", "/api/study/plan")]);
+  const sc = await schema();
+  const dom = plan.queues["domain-reviews"] || {};
+  $("#view").innerHTML = `
+    <h1>Study records</h1>
+    <div class="tabs">${TABS.map((t) => `<a href="#/study/${t}">${esc(sc.collections[t].label)}</a>`).join("")}<a href="#/study/split" class="sel">Split and lock</a></div>
+    <div class="card"><h2 style="margin-top:0">Seed and evaluation split of the confirmed domain reviews</h2>
+      ${split.seed !== undefined ? `<p>Drawn on ${esc(split.drawn.slice(0, 10))} by ${esc(split.by)} with seed <b>${split.seed}</b>.</p>
+        <table><tr><th>Stage</th><th>Seed reviews</th><th>Evaluation reviews</th></tr>${Object.entries(split.stages).map(([st, v]) =>
+          `<tr><td>${esc(sc.stages[st] || st)}</td><td>${v.seed.length}</td><td>${v.evaluation.length}</td></tr>`).join("")}</table>`
+      : `<p class="muted">Half of each stage's confirmed reviews become seeds (to build the searches), half evaluation reviews (their cited works become the known studies). It can be drawn once, after all ${dom.records || 254} candidates are reconciled (now ${dom.final || 0}).</p>
+        ${ME.admin ? `<div class="qrow"><input id="seed" type="number" placeholder="Seed, e.g. 20261212" style="max-width:16rem"><button class="primary" id="draw">Draw the split</button></div>` : ""}`}
+    </div>
+    <div class="card"><h2 style="margin-top:0">Lock of the human reference set</h2>
+      <p class="muted">Locking hashes the reconciled labels of all five reference queues, the split and the nominations (SHA-256), and stops any further human decision in those queues. Do it before the prompt sees any test record; it cannot be undone.</p>
+      ${locks.length ? `<table><tr><th>Lock</th><th>When</th><th>SHA-256</th><th>Labels</th></tr>${locks.map((l) =>
+        `<tr><td>${esc(l.name)}</td><td>${esc(l.locked.slice(0, 16).replace("T", " "))}</td><td class="path">${esc(l.sha256)}</td><td class="small">${Object.entries(l.counts).map(([q, n]) => `${esc(q)} ${n}`).join(" · ")}</td></tr>`).join("")}</table>`
+      : ME.admin ? `<button id="lock">Lock the reference set</button>` : `<p class="muted">Not locked yet.</p>`}
+    </div>`;
+  if ($("#draw")) $("#draw").onclick = async () => {
+    try { await api("PUT", "/api/study/split", { seed: $("#seed").value }); toast("Split drawn"); viewSplit(); } catch (e) { toast(e.message); }
+  };
+  if ($("#lock")) $("#lock").onclick = async () => {
+    if (prompt('Type LOCK to lock the reference set. This cannot be undone.') !== "LOCK") return;
+    try { const l = await api("PUT", "/api/study/locks/reference", {}); toast(`Locked: ${l.sha256.slice(0, 12)}…`); viewSplit(); } catch (e) { toast(e.message); }
+  };
+}
+
+/* ---------------- outcomes (admin) ---------------- */
+async function viewOutcomes() {
+  const o = await api("GET", "/api/study/outcomes");
+  const r = (x) => (x && x.value != null ? `${x.value}${x.ci95 ? ` <span class="muted small">(${x.ci95[0]}–${x.ci95[1]})</span>` : ""}` : "—");
+  const empty = (msg) => `<p class="muted">${esc(msg)}</p>`;
+  $("#view").innerHTML = `
+    <h1>Outcomes</h1>
+    <p class="muted">Computed live from the model runs' outputs and the reconciled human labels. Proportions with Wilson 95% intervals. A missed study counts ${o.fn_weight} times a false inclusion in the cost-weighted MCC (the MCC of the matrix with false negatives counted ${o.fn_weight} times).</p>
+    <h2>Agreement with the human reviewers (question 3)</h2>
+    <div class="card"><p class="small muted">Test sample: ${o.test_sample.labelled} reconciled records, ${o.test_sample.include} included; ${o.test_sample.unsure_left_out} left as unsure and not scored.</p>
+      ${o.validity.length ? `<table><tr><th>Run</th><th>n</th><th>Sensitivity</th><th>Specificity</th><th>Precision</th><th>MCC</th><th>Cost-weighted MCC</th><th>TP/FP/FN/TN</th></tr>
+        ${o.validity.map((v) => `<tr><td>${esc(v.label)}</td><td>${v.n}</td><td>${r(v.sensitivity)}</td><td>${r(v.specificity)}</td><td>${r(v.precision)}</td><td>${v.mcc ?? "—"}</td><td>${v.mcc_cost_weighted ?? "—"}</td><td class="small">${v.tp}/${v.fp}/${v.fn}/${v.tn}</td></tr>`).join("")}</table>` : empty("No run has screening outputs on the test sample yet.")}</div>
+    <h2>Model rating test on the 254 candidate reviews</h2>
+    <div class="card">${o.rating_test.length ? `<table><tr><th>AI rater</th><th>n</th><th>Agreement</th><th>Cohen's κ</th></tr>${o.rating_test.map((x) =>
+      `<tr><td>${esc(x.rater)}</td><td>${x.n ?? 0}</td><td>${x.agreement ?? "—"}</td><td>${x.kappa ?? "—"}</td></tr>`).join("")}</table>
+      <p class="small muted">Against the reconciled human decision. Agreement per tree question is on each queue's Agreement page.</p>` : empty("No AI rating on a reconciled review yet.")}</div>
+    <h2>Repeatability (question 1)</h2>
+    <div class="card">${o.repeatability.length ? `<table><tr><th>Strategy</th><th>Model</th><th>Repeats</th><th>Records</th><th>Fleiss' κ</th><th>Decisions that changed</th><th>Mean Jaccard of included sets</th></tr>
+      ${o.repeatability.map((x) => `<tr><td>${esc(x.strategy)}</td><td>${esc(x.model)}</td><td>${x.repeats}</td><td>${x.common_records}</td><td>${x.fleiss ? x.fleiss.kappa : "—"}</td><td>${r(x.changed)}</td><td>${x.jaccard_mean ?? "—"}</td></tr>`).join("")}</table>` : empty("Needs at least two repeats of one strategy and model.")}</div>
+    <h2>Recall against the known studies (question 2)</h2>
+    <div class="card"><p class="small muted">${o.known.total} known studies: ${Object.entries(o.known.by_stage).map(([k, v]) => `${esc(k)} ${v}`).join(" · ") || "none yet"}.</p>
+      ${o.recall_searches.length ? `<h3>Retrieved by each search</h3><table><tr><th>Strategy</th><th>Retrieved</th><th>Recall</th><th>By stage</th></tr>${o.recall_searches.map((x) =>
+        `<tr><td>${esc(x.strategy)}${x.rerun ? " (re-run)" : ""}</td><td>${x.retrieved}</td><td>${r(x.overall)}</td><td class="small">${Object.entries(x.by_stage).map(([k, v]) => `${esc(k)} ${v.value ?? "—"}`).join(" · ")}</td></tr>`).join("")}</table>` : ""}
+      ${o.recall_runs.length ? `<h3>Included by each run</h3><table><tr><th>Run</th><th>Recall</th><th>By stage</th></tr>${o.recall_runs.map((x) =>
+        `<tr><td>${esc(x.label)}</td><td>${r(x.overall)}</td><td class="small">${Object.entries(x.by_stage).map(([k, v]) => `${esc(k)} ${v.value ?? "—"}`).join(" · ")}</td></tr>`).join("")}</table>` : empty("No run has included works yet.")}</div>
+    <h2>Extraction accuracy</h2>
+    <div class="card">${o.extraction.length ? o.extraction.map((x) => `<h3>${esc(x.label)}</h3><table><tr><th>Field</th><th>Exact match</th></tr>${Object.entries(x.fields).map(([f, v]) =>
+      `<tr><td>${esc(f)}</td><td>${r(v)}</td></tr>`).join("")}</table>`).join("") : empty("No run has extraction outputs yet.")}</div>
+    <h2>Synthesis claims</h2>
+    <div class="card"><p>${o.claims.checked} of ${o.claims.total} claims checked · supported: ${r(o.claims.supported)}
+      ${Object.entries(o.claims.by_verdict).map(([k, v]) => ` · ${esc(k)} ${v}`).join("")}</p></div>`;
+}
+
+/* ---------------- extraction queues ---------------- */
+function extractionForm(cfg, mine) {
+  const F = cfg.extract_fields || [];
+  const cur = (mine && mine.fields) || {};
+  return `${F.map((f) => {
+    const v = cur[f.name] || {};
+    const input = f.type === "single"
+      ? `<select data-f="${esc(f.name)}" class="xv"><option value=""></option>${f.options.map((o) => `<option value="${esc(o)}" ${o === v.value ? "selected" : ""}>${esc((cfg.stage_labels && f.name === "stage" && cfg.stage_labels[o]) || o)}</option>`).join("")}</select>`
+      : `<input data-f="${esc(f.name)}" class="xv" value="${esc(v.value || "")}">`;
+    return `<div class="xrow"><label>${esc(f.label)}${f.required ? " *" : ""}${f.help ? `<div class="muted small">${esc(f.help)}</div>` : ""}</label>
+      <div>${input}<input data-q="${esc(f.name)}" class="xq" placeholder="Passage it comes from" value="${esc(v.quote || "")}"></div></div>`;
+  }).join("")}`;
+}
+function readExtraction(root) {
+  const out = {};
+  root.querySelectorAll(".xv").forEach((el) => { out[el.dataset.f] = { value: el.value, quote: root.querySelector(`.xq[data-q="${el.dataset.f}"]`).value }; });
+  return out;
+}
+async function viewExtract(q, rid) {
+  const cfg = await api("GET", `/api/queues/${q}`);
+  let rec, mine = null, locked = false;
+  if (rid) ({ record: rec, mine, locked } = await api("GET", `/api/queues/${q}/records/${rid}`));
+  else {
+    rec = (await api("GET", `/api/queues/${q}/next`)).record;
+    if (!rec) { $("#view").innerHTML = `<div class="card"><h1>All ${cfg.total} studies extracted</h1>${cfg.order.length ? `<p><a href="#/q/${q}/screen/${encodeURIComponent(cfg.order[0])}">Revisit from the first</a></p>` : ""}</div>`; return; }
+  }
+  const idx = cfg.order.indexOf(rec.id);
+  const link = rec.doi ? `https://doi.org/${rec.doi}` : rec.url;
+  $("#view").innerHTML = `
+    <div class="meta">${esc(cfg.title)} · study ${idx + 1} of ${cfg.total} · you have done ${cfg.mine_done}${locked || cfg.locked ? ` · <span class="lock">read-only</span>` : ""}</div>
+    <div class="card"><p class="title">${esc(rec.title)}</p>
+      <div class="meta">${[rec.year, rec.venue].filter(Boolean).map(esc).join(" · ")}${link ? `${rec.year || rec.venue ? " · " : ""}<a href="${esc(link)}" target="_blank" rel="noopener">open the paper</a>` : ""}</div>
+      <details><summary class="muted">Abstract</summary><div class="abstract">${esc(rec.abstract || "—")}</div></details></div>
+    <div class="card" id="xbox">${extractionForm(cfg, mine)}
+      <textarea id="note" placeholder="Note (optional)">${esc(mine?.note || "")}</textarea>
+      <div class="nav2"><button id="prev">← Previous</button><span>${cfg.options.map((o) => `<button class="dec ${mine?.decision === o.value ? "sel" : ""}" data-v="${esc(o.value)}">${esc(o.label)}</button>`).join(" ")}</span></div></div>`;
+  const go = (r) => { location.hash = `#/q/${q}/screen/${encodeURIComponent(r)}`; };
+  $("#prev").onclick = () => idx > 0 && go(cfg.order[idx - 1]);
+  document.querySelectorAll("#xbox .dec").forEach((b) => b.onclick = async () => {
+    try {
+      await api("PUT", `/api/queues/${q}/records/${encodeURIComponent(rec.id)}/decision`, { decision: b.dataset.v, fields: readExtraction($("#xbox")), note: $("#note").value });
+      toast("Saved");
+      const nx = await api("GET", `/api/queues/${q}/next?after=${encodeURIComponent(rec.id)}`);
+      nx.record ? go(nx.record.id) : route();
+    } catch (e) { toast(e.message); }
+  });
+}
+async function viewExtractReconcile(q) {
+  const [cfg, data] = await Promise.all([api("GET", `/api/queues/${q}`), api("GET", `/api/queues/${q}/reconcile?filter=open`)]);
+  const F = cfg.extract_fields || [];
+  $("#view").innerHTML = `<h1>Reconcile — ${esc(cfg.title)}</h1>
+    <p class="muted">${data.items.length} studies with both extractions and no final yet · ${data.pending_records} still waiting for two extractions.</p>
+    ${data.items.map((it, n) => `<div class="card" data-n="${n}"><p class="title">${esc(it.record.title)}</p>
+      <table><tr><th>Field</th>${it.decisions.map((d) => `<th>${esc(d.reviewer)}</th>`).join("")}</tr>
+        ${F.map((f) => { const vals = it.decisions.map((d) => (d.fields?.[f.name] || {}).value || ""); const differ = new Set(vals).size > 1;
+          return `<tr class="${differ ? "differ" : ""}"><td>${esc(f.label)}</td>${it.decisions.map((d) => { const v = d.fields?.[f.name] || {};
+            return `<td>${esc(v.value || "—")}${v.quote ? `<div class="muted small">“${esc(v.quote)}”</div>` : ""}</td>`; }).join("")}</tr>`; }).join("")}</table>
+      <h3>Final values</h3><div class="xfinal">${extractionForm(cfg, it.final || it.decisions[0])}</div>
+      <div class="nav2"><input class="fnote" placeholder="Reason, where the extractors differed"><button class="primary fsave">Save final</button></div></div>`).join("") || `<p class="muted">Nothing to reconcile.</p>`}`;
+  document.querySelectorAll("[data-n]").forEach((card) => {
+    const it = data.items[+card.dataset.n];
+    card.querySelector(".fsave").onclick = async () => {
+      try {
+        await api("PUT", `/api/queues/${q}/records/${encodeURIComponent(it.record.id)}/final`,
+          { decision: it.decisions[0].decision, fields: readExtraction(card.querySelector(".xfinal")), note: card.querySelector(".fnote").value });
+        toast("Final saved"); viewExtractReconcile(q);
+      } catch (e) { toast(e.message); }
+    };
+  });
+}

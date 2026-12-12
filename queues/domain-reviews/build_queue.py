@@ -266,6 +266,7 @@ QUEUE = {
     "lists": LISTS,
     "reviewers_required": 2,
     "ai_raters": True,
+    "order_key": 1,
     "created": "2026-12-12",
     "revised": "2026-12-12: eligibility tree v2 with in-scope lists; X2 narrowed to biogas or biomethane for heat, power or the gas grid",
 }

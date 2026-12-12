@@ -104,6 +104,32 @@ python scripts/load_rater.py guides/domain-reviews/rater.json domain-reviews
 Then add the `McpUrl` stack output as a custom connector, sign in with the rater account, and run the
 `screen_records` prompt in a chat with memory and other tools off.
 
+### The study layer: research progress, study records and outcomes
+
+The homepage shows the research progress: every step of the protocol in five phases (reference set; searches and
+samples; prompt and models; evaluation and review; reporting), how far each has got, computed from the stored decisions
+and study records, and which paper sections still wait for which steps. It shows counts only, never anyone's decisions.
+
+- **Queues of the reference set** (`queues/primary-studies/build_queues.py` writes their settings): `known-items`,
+  `test-sample` and `dev-sample` use the same decision trees as the domain reviews, asked of primary studies;
+  `extraction-reference` is an extraction queue (two people fill the same fields, each with the passage it comes from,
+  then an admin reconciles them). Their records come from `scripts/build_reference_queues.py`
+  (`known-items`, `samples`, `extraction`), which reads the split, the search runs and the finals from the store and
+  fetches metadata from OpenAlex; load them with `scripts/load_queue.py`.
+- **Study records** (`#/study`): search runs (with the retrieved work IDs), models, prompt versions (hashed; frozen ones
+  cannot change), model runs (with their outputs), expert nominations, checked synthesis claims, decisions and deviations.
+  Admins edit them; reviewers add nominations and claims. Every change is written to `audit/study/`.
+- **Split and lock**: the seed/evaluation split of the confirmed reviews is drawn once, with a recorded seed, after all
+  candidates are reconciled. Locking the reference set hashes the reconciled labels of the five reference queues, the split
+  and the nominations (SHA-256), keeps that snapshot in `study/locks-data/`, and refuses any further human decision in
+  those queues.
+- **Outcomes** (`#/outcomes`, admins): sensitivity, specificity, precision, MCC and cost-weighted MCC of each run on the
+  test sample; Fleiss' kappa, changed decisions and Jaccard overlap across repeats; recall against the known studies per
+  stage, for each search and each run; the AI raters' agreement with the reconciled decisions on the domain reviews;
+  field-level extraction accuracy; share of synthesis claims supported. Proportions carry Wilson 95% intervals.
+- **Study facts** (homepage button, admins): registration DOI, second screener, pool size and cost cap, snapshot release,
+  deposit DOI, submission date and the link to the paper draft. `scripts/seed_study.py` writes the decisions taken so far.
+
 ### Design aid
 
 Claude's own draft classification of the 254 candidates (`design_aid` in records.json, and

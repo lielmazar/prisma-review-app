@@ -110,6 +110,7 @@ function openGuide(cardId) {
   $("#help-nav").innerHTML = GUIDE.cards.map((c) => `<button data-id="${esc(c.id)}">${esc(c.title)}</button>`).join("");
   $("#help-nav").querySelectorAll("button").forEach((b) => b.onclick = () => show(b.dataset.id));
   show(cardId);
+  box.classList.remove("form");
   box.hidden = false;
   $("#help-close").focus();
 }
@@ -131,7 +132,7 @@ function wireQmarks() {
 /* ---------------- shell ---------------- */
 function renderShell() {
   const nav = $("#nav");
-  nav.innerHTML = `<a href="#/">Queues</a>`;
+  nav.innerHTML = `<a href="#/">Progress</a><a href="#/queues">Screening</a><a href="#/study">Study records</a>${ME.admin ? `<a href="#/outcomes">Outcomes</a>` : ""}`;
   const who = $("#who");
   const role = [ME.reviewer && "reviewer", ME.admin && "admin"].filter(Boolean).join(", ");
   if (CFG.mode === "dev") {
@@ -144,8 +145,13 @@ function renderShell() {
   }
 }
 
+// study pages live in study.js (loaded after this file), so they are called through arrows
 const routes = [
-  [/^#\/?$/, viewQueues],
+  [/^#\/?$/, () => viewHome()],
+  [/^#\/queues$/, viewQueues],
+  [/^#\/study\/split$/, () => viewSplit()],
+  [/^#\/study(?:\/([a-z_]+))?$/, (t) => viewStudy(t)],
+  [/^#\/outcomes$/, () => viewOutcomes()],
   [/^#\/q\/([^/]+)\/screen(?:\/([^/]+))?$/, viewScreen],
   [/^#\/q\/([^/]+)\/reconcile$/, viewReconcile],
   [/^#\/q\/([^/]+)\/stats$/, viewStats],
@@ -168,13 +174,14 @@ async function route() {
 /* ---------------- queues ---------------- */
 async function viewQueues() {
   const qs = await api("GET", "/api/queues");
-  $("#view").innerHTML = `<h1>Screening queues</h1>` + (qs.length ? qs.map((q) => {
+  $("#view").innerHTML = `<h1>Screening and extraction queues</h1>` + (qs.length ? qs.map((q) => {
     const pct = q.total ? Math.round((100 * q.mine_done) / q.total) : 0;
     const guideLink = ` · <a href="#" data-guide="${q.id}">Screening guide</a>`;
     const admin = ME.admin ? ` · <a href="#/q/${q.id}/reconcile">Reconcile</a> · <a href="#/q/${q.id}/stats">Agreement</a> · <a href="#" data-export="${q.id}">Export CSV</a>` : "";
     return `<div class="card"><div class="qrow"><div><div class="title">${esc(q.title)}</div>
       <div class="muted">${esc(q.description)}</div></div>
-      ${ME.reviewer ? `<button class="primary" onclick="location.hash='#/q/${q.id}/screen'">${q.mine_done < q.total ? "Screen" : "Review mine"}</button>` : ""}</div>
+      ${ME.reviewer && q.total ? `<button class="primary" onclick="location.hash='#/q/${q.id}/screen'">${q.mine_done < q.total ? (q.kind === "extraction" ? "Extract" : "Screen") : "Review mine"}</button>` : ""}
+      ${q.locked ? `<span class="lock">locked</span>` : ""}${!q.total ? `<span class="muted small">no records yet</span>` : ""}</div>
       <div class="meta" style="margin:.6rem 0 0">${ME.reviewer ? `You: ${q.mine_done} of ${q.total} decided` : `${q.total} records`}${guideLink}${admin}</div>
       ${ME.reviewer ? `<div class="bar"><span style="width:${pct}%"></span></div>` : ""}</div>`;
   }).join("") : `<p class="muted">No queues loaded yet.</p>`);
@@ -245,6 +252,8 @@ const ANS_LABEL = { yes: "Yes", no: "No", unclear: "Unclear" };
 
 async function viewScreen(q, rid) {
   const cfg = await api("GET", `/api/queues/${q}`);
+  if (cfg.kind === "extraction") return viewExtract(q, rid);
+  if (!cfg.total) { $("#view").innerHTML = `<div class="card"><h1>${esc(cfg.title)}</h1><p class="muted">No records loaded yet.</p></div>`; return; }
   setGuide(cfg.guide);
   let rec, mine = null, locked = false;
   if (rid) ({ record: rec, mine, locked } = await api("GET", `/api/queues/${q}/records/${rid}`));
@@ -416,6 +425,7 @@ async function viewScreen(q, rid) {
 /* ---------------- reconciliation (admin) ---------------- */
 async function viewReconcile(q) {
   const filter = store.get("recFilter") || "disagree";
+  if ((await api("GET", `/api/queues/${q}`)).kind === "extraction") return viewExtractReconcile(q);
   const [cfg, data] = await Promise.all([api("GET", `/api/queues/${q}`), api("GET", `/api/queues/${q}/reconcile?filter=${filter}`)]);
   setGuide(cfg.guide);
   const F = cfg.fields || {};

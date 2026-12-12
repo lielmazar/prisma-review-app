@@ -99,3 +99,31 @@ details.list{margin:.4rem 0;font-size:.85rem}
 details.list summary{cursor:pointer;color:var(--accent,#2457c5)}
 details.list table{font-size:.82rem;margin:.3rem 0}
 .chip.small{font-size:.8rem;padding:.15rem .5rem}
+
+/* study pages */
+#nav a.sel, .tabs a.sel { font-weight: 650; }
+.summary { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 1rem; background: var(--panel); border: 1px solid var(--line);
+           border-radius: 8px; padding: 1rem 1.3rem; margin: 1rem 0 1.2rem; }
+.summary .big { font-size: 1.05rem; } .summary .big b { font-size: 1.6rem; }
+.bar.thick { height: 10px; border-radius: 5px; }
+.small { font-size: .85rem; }
+.steps-card { padding: .4rem 1rem; }
+.srow { display: grid; grid-template-columns: 16px 1fr 140px 190px; gap: .8rem; align-items: center; padding: .55rem 0; border-bottom: 1px solid var(--line); }
+.srow:last-child { border-bottom: 0; }
+.stitle { font-weight: 550; } .stitle .muted { font-weight: 400; }
+.sprog .bar { margin-top: 0; }
+.spaper { display: flex; flex-wrap: wrap; gap: .25rem; justify-content: flex-end; }
+.spaper .tag, td .tag { white-space: nowrap; }
+.dot { width: 12px; height: 12px; border-radius: 50%; background: var(--line); display: inline-block; }
+.dot.done { background: var(--inc); } .dot.in-progress { background: var(--uns); } .dot.ongoing { background: var(--accent); }
+.tabs { display: flex; flex-wrap: wrap; gap: .3rem 1rem; margin: 0 0 1rem; }
+.tabs a { text-decoration: none; }
+.sform > div { margin-bottom: .7rem; } .sform label { display: block; font-size: .9rem; color: var(--muted); margin-bottom: .2rem; }
+.sform label.check { color: var(--ink); }
+.sform input[type=checkbox] { width: auto; }
+.xrow { display: grid; grid-template-columns: 240px 1fr; gap: .8rem; padding: .5rem 0; border-bottom: 1px dashed var(--line); }
+.xrow .xq { margin-top: .3rem; font-size: .88rem; }
+tr.differ td { background: rgba(154, 107, 0, .08); }
+h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
+@media (max-width: 760px) { .summary { grid-template-columns: 1fr; } .srow { grid-template-columns: 16px 1fr; } .sprog, .spaper { grid-column: 2; text-align: left; } .xrow { grid-template-columns: 1fr; } }
+.overlay.form .dbody { grid-template-columns: 1fr; } .overlay.form #help-nav { display: none; }

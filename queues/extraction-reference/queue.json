@@ -1,0 +1,104 @@
+{
+ "title": "Extraction reference: 50 included studies",
+ "description": "Two people extract the same fields from each study, with the passage each value comes from. Reconciled values are the reference for the models' extraction.",
+ "kind": "extraction",
+ "order_key": 5,
+ "options": [
+  {
+   "value": "extracted",
+   "label": "Extracted",
+   "key": "x"
+  },
+  {
+   "value": "no_full_text",
+   "label": "No full text",
+   "key": "n"
+  }
+ ],
+ "extract_fields": [
+  {
+   "name": "fuel",
+   "label": "Fuel and production route",
+   "help": "Fuel type and the route that makes it",
+   "required": true
+  },
+  {
+   "name": "stage",
+   "label": "Primary value-chain stage",
+   "type": "single",
+   "options": [
+    "BROAD",
+    "USE",
+    "PROP",
+    "SYS",
+    "CHEM",
+    "BIO",
+    "THERMO"
+   ],
+   "required": true
+  },
+  {
+   "name": "secondary",
+   "label": "Secondary stages",
+   "help": "Other stages the study covers in depth"
+  },
+  {
+   "name": "task",
+   "label": "ML task",
+   "help": "Prediction target and task type (regression, classification, optimisation, generation)",
+   "required": true
+  },
+  {
+   "name": "method",
+   "label": "Method",
+   "help": "Algorithm family and named models",
+   "required": true
+  },
+  {
+   "name": "data",
+   "label": "Data",
+   "help": "Source (experimental, simulated, literature-compiled), sample size, number of features",
+   "required": true
+  },
+  {
+   "name": "validation",
+   "label": "Validation",
+   "help": "Split scheme, cross-validation, external validation, whether the test set was held out",
+   "required": true
+  },
+  {
+   "name": "performance",
+   "label": "Performance",
+   "help": "Metrics and best reported values"
+  },
+  {
+   "name": "leakage",
+   "label": "Leakage risk",
+   "type": "single",
+   "options": [
+    "low",
+    "some",
+    "high",
+    "unclear"
+   ],
+   "help": "Whether features can carry information about the target, or splits can mix related samples"
+  },
+  {
+   "name": "availability",
+   "label": "Data and code availability",
+   "help": "What the paper's statements say"
+  }
+ ],
+ "stage_labels": {
+  "BROAD": "Whole chain or bibliometric",
+  "USE": "Engines, combustion, emissions",
+  "PROP": "Fuel properties and design",
+  "SYS": "Supply chain, LCA, techno-economics, feedstock supply",
+  "CHEM": "Chemical (esters and ethers)",
+  "BIO": "Biochemical",
+  "THERMO": "Thermochemical"
+ },
+ "reviewers_required": 2,
+ "created": "2026-12-12",
+ "revised": "2026-12-12: first version"
+}
