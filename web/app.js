@@ -300,13 +300,12 @@ async function viewReconcile(q) {
       ${agreeIdentical.length ? `<button id="bulk">Finalise ${agreeIdentical.length} full agreements</button>` : ""}</div>
     ${data.items.map((it, n) => `
       <div class="card" data-n="${n}">
-        <div class="qrow"><p class="title">${esc(it.record.title)}</p><span class="tag ${it.status}">${it.status}</span></div>
+        <div class="qrow"><p class="title">${esc(it.record.title)}</p><span><span class="tag ${it.status}">${it.status}</span>${it.ai_disagrees ? ` <span class="tag unsure">AI differs</span>` : ""}</span></div>
         <div class="meta">${[it.record.year, it.record.venue].filter(Boolean).map(esc).join(" · ")}
           ${it.record.doi ? ` · <a href="https://doi.org/${esc(it.record.doi)}" target="_blank" rel="noopener">${esc(it.record.doi)}</a>` : ""}</div>
         <details><summary class="muted">Abstract</summary><div class="abstract">${esc(it.record.abstract || "—")}</div></details>
         <table style="margin:.6rem 0"><tr><th>Who</th><th>Decision</th><th>Note</th></tr>
-          ${it.decisions.map((d) => `<tr><td>${esc(d.reviewer)}</td><td><span class="tag ${esc(d.decision)}">${esc(d.decision)}</span>${fv(d)}</td><td>${esc(d.note)}</td></tr>`).join("")}
-          ${it.draft ? `<tr><td class="muted">Claude draft</td><td><span class="tag ${esc(it.draft.decision)}">${esc(it.draft.decision)}</span> <span class="muted">${esc(it.draft.stage || "")}</span></td><td class="muted">${esc(it.draft.note || "")}</td></tr>` : ""}
+          ${it.decisions.map((d) => `<tr><td>${esc(d.reviewer)}${d.ai ? ` <span class="tag">AI rater</span>` : ""}</td><td><span class="tag ${esc(d.decision)}">${esc(d.decision)}</span>${fv(d)}</td><td>${esc(d.note)}</td></tr>`).join("")}
           ${it.final ? `<tr><td><b>Final</b> (${esc(it.final.by)})</td><td><span class="tag ${esc(it.final.decision)}">${esc(it.final.decision)}</span>${fv(it.final)}</td><td>${esc(it.final.note)}</td></tr>` : ""}
         </table>
         <div class="grid2">
@@ -319,11 +318,12 @@ async function viewReconcile(q) {
   $("#flt").onchange = (e) => { store.set("recFilter", e.target.value); viewReconcile(q); };
   document.querySelectorAll("[data-n]").forEach((card) => {
     const it = data.items[Number(card.dataset.n)];
-    const seed = it.final || it.decisions[0];
+    const hum = it.decisions.filter((d) => !d.ai);
+    const seed = it.final || hum[0] || it.decisions[0];
     card.querySelector(".fdec").value = seed.decision;
     card.querySelector(".fnote").value = it.final?.note || "";
     const chosen = new Set((fname && seed.fields?.[fname]) || []);
-    if (!it.final && fname) it.decisions.forEach((d) => (d.fields?.[fname] || []).forEach((s) => chosen.add(s)));
+    if (!it.final && fname) hum.forEach((d) => (d.fields?.[fname] || []).forEach((s) => chosen.add(s)));
     card.querySelectorAll(".fchips .chip").forEach((b) => {
       b.classList.toggle("sel", chosen.has(b.dataset.o));
       b.onclick = () => { chosen.has(b.dataset.o) ? chosen.delete(b.dataset.o) : chosen.add(b.dataset.o); b.classList.toggle("sel"); };
@@ -341,7 +341,7 @@ async function viewReconcile(q) {
   if (bulk) bulk.onclick = async () => {
     bulk.disabled = true;
     for (const it of agreeIdentical) {
-      const d = it.decisions[0];
+      const d = it.decisions.find((x) => !x.ai);
       await api("PUT", `/api/queues/${q}/records/${encodeURIComponent(it.record.id)}/final`,
         { decision: d.decision, fields: d.fields, note: "reviewers agreed" });
     }
@@ -360,14 +360,12 @@ async function viewStats(q) {
         ${Object.entries(s.final_counts).map(([k, v]) => ` · <span class="tag ${esc(k)}">${esc(k)} ${v}</span>`).join("")}</p>
       <h2>Decisions per reviewer</h2>
       <table><tr><th>Reviewer</th><th>Decided</th></tr>${Object.entries(s.decisions_per_reviewer).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join("")}</table>
-      <h2>Between reviewers (Cohen's κ)</h2>
+      <h2>Between raters (Cohen's κ)</h2>
+      <p class="muted">${s.ai_raters.length ? `AI raters: ${s.ai_raters.map(esc).join(", ")}. They never count towards the required human decisions.` : ""}</p>
       <table><tr><th>Pair</th><th>n</th><th>Agreement (Wilson 95%)</th><th>κ (approx. 95%)</th></tr>
-        ${s.pairwise_cohen.map((p) => `<tr><td>${esc(p.a)} × ${esc(p.b)}</td><td>${p.n}</td><td>${p.agreement} (${ci(p.agreement_ci95_wilson)})</td><td>${p.kappa} (${ci(p.kappa_ci95_approx)})</td></tr>`).join("") || `<tr><td colspan="4" class="muted">Needs two reviewers with common records.</td></tr>`}</table>
-      <p class="muted">Fleiss' κ across all reviewers: ${s.fleiss ? `${s.fleiss.kappa} (n=${s.fleiss.n}, ${s.fleiss.raters} raters)` : "—"}</p>
-      <h2>Each reviewer against Claude's draft</h2>
-      <p class="muted">Only records where the draft took a side; borderline (unsure) drafts are left out.</p>
-      <table><tr><th>Reviewer</th><th>n</th><th>Agreement</th><th>κ</th></tr>
-        ${s.reviewer_vs_claude_draft.map((p) => `<tr><td>${esc(p.reviewer)}</td><td>${p.n}</td><td>${p.agreement} (${ci(p.agreement_ci95_wilson)})</td><td>${p.kappa}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">—</td></tr>`}</table>
+        ${s.pairwise_cohen.map((p) => `<tr><td>${esc(p.a)} × ${esc(p.b)}${p.involves_ai ? ` <span class="tag">AI</span>` : ""}</td><td>${p.n}</td><td>${p.agreement} (${ci(p.agreement_ci95_wilson)})</td><td>${p.kappa} (${ci(p.kappa_ci95_approx)})</td></tr>`).join("") || `<tr><td colspan="4" class="muted">Needs two reviewers with common records.</td></tr>`}</table>
+      <p class="muted">Fleiss' κ, human reviewers: ${s.fleiss_humans ? `${s.fleiss_humans.kappa} (n=${s.fleiss_humans.n}, ${s.fleiss_humans.raters} raters)` : "—"}
+        · all raters including AI: ${s.fleiss_all_raters ? `${s.fleiss_all_raters.kappa} (n=${s.fleiss_all_raters.n}, ${s.fleiss_all_raters.raters} raters)` : "—"}</p>
     </div>`;
 }
 

@@ -3,9 +3,9 @@ or locally through dev_server.py.
 
 Blinding rules, enforced here rather than in the browser:
 - a reviewer only ever receives a record's bibliographic fields and their own decision;
-- Claude's draft and other reviewers' decisions are returned only by admin endpoints, and only
-  for records that have all required decisions and that the requesting admin has already
-  decided (when the admin is also a reviewer).
+- other reviewers' decisions, including those of AI raters such as Claude, are returned only by
+  admin endpoints, and only for records that have all required human decisions and that the
+  requesting admin has already decided (when the admin is also a reviewer).
 """
 import csv
 import io
@@ -24,6 +24,12 @@ except ImportError:  # Lambda: files sit at the package root
 RID = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 QID = re.compile(r"^[a-z0-9-]{1,60}$")
 BLIND_FIELDS = ("id", "title", "abstract", "doi", "url", "year", "venue", "type", "authors")
+AI_PREFIX = "ai-"  # AI raters (for example ai-claude) store decisions like humans but never count
+                   # towards reviewers_required, which counts human reviewers only
+
+
+def humans(d):
+    return {s: v for s, v in d.items() if not s.startswith(AI_PREFIX)}
 
 
 class HttpError(Exception):
@@ -170,19 +176,22 @@ def reconcile(store, user, q, query, **_):
     out = []
     for r in recs:
         d = decs.get(r["id"], {})
-        if len(d) < need or (user["reviewer"] and user["sub"] not in d):
+        if len(humans(d)) < need or (user["reviewer"] and user["sub"] not in d):
             continue  # not complete, or the admin has not screened it yet: keep blind
-        labels = {v["decision"] for v in d.values()}
-        stages = {json.dumps(sorted(sum((v["fields"].get(f) or [] for f in v["fields"]), []))) for v in d.values()}
+        hd = humans(d)
+        labels = {v["decision"] for v in hd.values()}
+        stages = {json.dumps(sorted(sum((v["fields"].get(f) or [] for f in v["fields"]), []))) for v in hd.values()}
         agree = len(labels) == 1
         status = "final" if r["id"] in finals else ("agree" if agree else "disagree")
         if want == "disagree" and status != "disagree":
             continue
         if want == "open" and status == "final":
             continue
-        out.append({"record": blind(r), "draft": r.get("draft"), "decisions": list(d.values()),
-                    "final": finals.get(r["id"]), "status": status, "fields_differ": len(stages) > 1})
-    pending = sum(1 for r in recs if len(decs.get(r["id"], {})) < need)
+        ordered = sorted(d.values(), key=lambda v: (v.get("sub", "").startswith(AI_PREFIX), v["reviewer"]))
+        ai_disagrees = any(v["decision"] not in labels for s, v in d.items() if s.startswith(AI_PREFIX))
+        out.append({"record": blind(r), "decisions": ordered, "final": finals.get(r["id"]), "status": status,
+                    "fields_differ": len(stages) > 1, "ai_disagrees": ai_disagrees})
+    pending = sum(1 for r in recs if len(humans(decs.get(r["id"], {}))) < need)
     return {"items": out, "pending_records": pending, "reviewers_required": need}
 
 
@@ -192,8 +201,8 @@ def put_final(store, user, q, rid, body, **_):
     if not any(r["id"] == rid for r in recs):
         raise HttpError(404, "no such record")
     d = all_decisions(store, q).get(rid, {})
-    if len(d) < cfg.get("reviewers_required", 2):
-        raise HttpError(409, "not all reviewers have decided this record")
+    if len(humans(d)) < cfg.get("reviewers_required", 2):
+        raise HttpError(409, "not all human reviewers have decided this record")
     dec, fields, note = validate_decision(cfg, body)
     obj = {"decision": dec, "fields": fields, "note": note, "by": user["email"], "ts": now(),
            "basis": {v["reviewer"]: v["decision"] for v in d.values()}}
@@ -220,22 +229,18 @@ def queue_stats(store, user, q, **_):
             common = [rid for rid in ids if a in decs.get(rid, {}) and b in decs.get(rid, {})]
             res = stats.cohen([decs[r][a]["decision"] for r in common], [decs[r][b]["decision"] for r in common])
             if res:
-                pairs.append({"a": reviewers[a], "b": reviewers[b], **res})
-    full = [rid for rid in ids if subs and all(s in decs.get(rid, {}) for s in subs)]
-    fl = stats.fleiss([[decs[r][s]["decision"] for s in subs] for r in full]) if len(subs) >= 2 else None
-    # compare only where the draft took a side ("unsure" drafts are the borderline cases)
-    draft = {r["id"]: d for r in recs if (d := (r.get("draft") or {}).get("decision")) not in (None, "unsure")}
-    vs_draft = []
-    for s in subs:
-        common = [rid for rid in ids if s in decs.get(rid, {}) and draft.get(rid)]
-        res = stats.cohen([decs[r][s]["decision"] for r in common], [draft[r] for r in common])
-        if res:
-            vs_draft.append({"reviewer": reviewers[s], **res})
+                pairs.append({"a": reviewers[a], "b": reviewers[b],
+                              "involves_ai": a.startswith(AI_PREFIX) or b.startswith(AI_PREFIX), **res})
+    def fleiss_over(group):
+        full = [rid for rid in ids if group and all(s in decs.get(rid, {}) for s in group)]
+        return stats.fleiss([[decs[r][s]["decision"] for s in group] for r in full]) if len(group) >= 2 else None
+    human_subs = [s for s in subs if not s.startswith(AI_PREFIX)]
     fin = {}
     for v in finals.values():
         fin[v["decision"]] = fin.get(v["decision"], 0) + 1
     return {"records": len(ids), "decisions_per_reviewer": per, "pairwise_cohen": pairs,
-            "fleiss": fl, "reviewer_vs_claude_draft": vs_draft, "final_counts": fin,
+            "fleiss_humans": fleiss_over(human_subs), "fleiss_all_raters": fleiss_over(subs),
+            "ai_raters": [reviewers[s] for s in subs if s.startswith(AI_PREFIX)], "final_counts": fin,
             "finalised": len(finals)}
 
 
@@ -247,15 +252,13 @@ def export_csv(store, user, q, **_):
     fnames = list(cfg.get("fields", {}))
     buf = io.StringIO()
     w = csv.writer(buf)
-    head = ["id", "title", "doi", "year", "draft_decision", "draft_stage", "draft_note"]
+    head = ["id", "title", "doi", "year"]
     for rv in reviewers:
         head += [f"{rv}:decision"] + [f"{rv}:{f}" for f in fnames] + [f"{rv}:note"]
     head += ["final_decision"] + [f"final_{f}" for f in fnames] + ["final_note", "final_by"]
     w.writerow(head)
     for r in recs:
-        dr = r.get("draft") or {}
-        row = [r["id"], r.get("title", ""), r.get("doi", ""), r.get("year", ""),
-               dr.get("decision", ""), dr.get("stage", ""), dr.get("note", "")]
+        row = [r["id"], r.get("title", ""), r.get("doi", ""), r.get("year", "")]
         by_rev = {v["reviewer"]: v for v in decs.get(r["id"], {}).values()}
         for rv in reviewers:
             v = by_rev.get(rv) or {}

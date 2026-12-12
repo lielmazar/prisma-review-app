@@ -65,7 +65,7 @@ def test_admin_blind_until_own_decision(store):
     decide(store, A, "r0", "exclude", ())
     items = call(store, A, "GET", "/api/queues/q1/reconcile")["items"]
     assert [i["record"]["id"] for i in items] == ["r0"] and items[0]["status"] == "disagree"
-    assert items[0]["draft"]["decision"] == "include"
+    assert "draft" not in items[0]
 
 
 def test_final_locks_record(store):
@@ -91,7 +91,7 @@ def test_stats_and_export(store):
         decide(store, B, rid, b, ("TC",) if b == "include" else ())
     s = call(store, A, "GET", "/api/queues/q1/stats")
     assert s["pairwise_cohen"][0]["agreement"] == 0.75
-    assert s["fleiss"]["n"] == 4
+    assert s["fleiss_humans"]["n"] == 4 and s["fleiss_all_raters"]["n"] == 4
     csv_text = call(store, A, "GET", "/api/queues/q1/export")
     assert csv_text.splitlines()[0].startswith("id,title,doi")
     assert len(csv_text.strip().splitlines()) == 5
@@ -136,3 +136,47 @@ def test_shipped_guides_are_valid():
         g = json.load(open(f, encoding="utf-8"))
         ids = [c["id"] for c in g["cards"]]
         assert len(ids) == len(set(ids)) and all(c["title"] and c["body"] for c in g["cards"])
+
+
+AI = {"decision": "include", "fields": {"stage": ["TC"]}, "note": "draft", "reviewer": "Claude (AI rater)",
+      "sub": "ai-claude", "ai": True, "ts": "2026-12-12T00:00:00Z"}
+
+
+def test_ai_rater_never_completes_a_record(store):
+    store.put_json("queues/q1/decisions/ai-claude/r0.json", AI)
+    decide(store, A, "r0", "exclude", ())
+    # one human + Claude is not complete when two humans are required
+    assert call(store, A, "GET", "/api/queues/q1/reconcile", {"filter": "all"})["items"] == []
+    with pytest.raises(app.HttpError) as e:
+        call(store, A, "PUT", "/api/queues/q1/records/r0/final", body={"decision": "exclude", "fields": {}})
+    assert e.value.status == 409
+
+
+def test_ai_rater_shown_at_reconcile_and_in_stats(store):
+    store.put_json("queues/q1/decisions/ai-claude/r0.json", AI)
+    decide(store, A, "r0", "exclude", ())
+    decide(store, B, "r0", "exclude", ())
+    it = call(store, A, "GET", "/api/queues/q1/reconcile", {"filter": "all"})["items"][0]
+    assert it["status"] == "agree" and it["ai_disagrees"] is True
+    assert it["decisions"][-1]["sub"] == "ai-claude"
+    s = call(store, A, "GET", "/api/queues/q1/stats")
+    assert s["ai_raters"] == ["Claude (AI rater)"]
+    assert sum(p["involves_ai"] for p in s["pairwise_cohen"]) == 2
+    assert s["fleiss_humans"]["raters"] == 2 and s["fleiss_all_raters"]["raters"] == 3
+
+
+def test_reviewer_never_sees_ai_decision(store):
+    store.put_json("queues/q1/decisions/ai-claude/r0.json", AI)
+    r = call(store, B, "GET", "/api/queues/q1/records/r0")
+    assert r["mine"] is None and "ai" not in str(r["record"])
+
+
+def test_load_ai_decisions_script(store, tmp_path):
+    import subprocess, sys, json as _j
+    qdir = tmp_path / "q1"; qdir.mkdir()
+    (qdir / "records.json").write_text(_j.dumps(RECS))
+    out = subprocess.run([sys.executable, "scripts/load_ai_decisions.py", str(qdir), "--local", str(store.root)],
+                         capture_output=True, text=True)
+    assert "4 decisions written" in out.stdout, out.stderr
+    d = store.get_json("queues/q1/decisions/ai-claude/r2.json")
+    assert d["decision"] == "include" and d["fields"]["stage"] == ["TC"] and d["ai"] is True

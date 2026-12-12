@@ -16,8 +16,11 @@ Sign-in: Cognito hosted UI, invited users only (groups: reviewers, admins)
 The backend, not the browser, enforces it:
 
 - a reviewer receives only a record's title, abstract, year, venue, type and link, and their own decision;
-- Claude's draft decision and other reviewers' decisions are returned only to admins, and only for
-  records that have all required decisions and that the admin (if also a reviewer) has already screened;
+- other reviewers' decisions are returned only to admins, and only for records that have all required
+  human decisions and that the admin (if also a reviewer) has already screened;
+- AI raters (Claude) are reviewers with ids starting `ai-`: their decisions are loaded with
+  `scripts/load_ai_decisions.py`, stay hidden like any reviewer's, appear at reconciliation and in the
+  agreement statistics, and never count towards `reviewers_required`, which counts humans only;
 - records are shown in a fixed random order, so the draft grouping cannot leak through order;
 - once an admin saves a final decision the record is locked for reviewers.
 
@@ -26,7 +29,7 @@ The backend, not the browser, enforces it:
 | Key | Content |
 | --- | --- |
 | `queues/<q>/queue.json` | title, decision options, fields (for example value-chain stages), reviewers required |
-| `queues/<q>/records.json` | records in display order, with Claude's `draft` (hidden from reviewers) |
+| `queues/<q>/records.json` | records in display order; each record's `draft` is the source of Claude's AI-rater decisions and is never sent to reviewers |
 | `queues/<q>/decisions/<user>/<record>.json` | one object per reviewer decision |
 | `queues/<q>/final/<record>.json` | reconciled decision, with the reviewers' decisions it was based on |
 | `audit/<q>/<time>-<user>-<record>.json` | append-only event log |
@@ -59,6 +62,7 @@ Then invite people and load a queue:
 scripts/add_user.sh you@example.org reviewers admins
 scripts/add_user.sh second.screener@example.org reviewers
 python scripts/load_queue.py <path>/review_app_data/queues/domain-reviews
+python scripts/load_ai_decisions.py <path>/review_app_data/queues/domain-reviews   # Claude as third rater
 ```
 
 `load_queue.py` refuses to replace a queue's records once anyone has decided on it.
@@ -88,9 +92,9 @@ python -m pytest
   moves to your next undecided record; ← goes back. Ctrl+Enter saves from the note box.
 - **Reconcile** (admins): disagreements first; "Finalise full agreements" closes records where all reviewers
   chose the same decision and stages.
-- **Agreement** (admins): Cohen's κ per reviewer pair (approximate 95% CI), percent agreement with Wilson
-  interval, Fleiss' κ, and each reviewer against Claude's draft.
-- **Export CSV** (admins): every record with the draft, each reviewer's decision and the final decision.
+- **Agreement** (admins): Cohen's κ for every pair of raters, Claude included (approximate 95% CI), percent
+  agreement with Wilson interval, and Fleiss' κ for the human reviewers and for all raters.
+- **Export CSV** (admins): every record with each rater's decision (Claude included) and the final decision.
 
 ## Next: engine runs on Spot
 
