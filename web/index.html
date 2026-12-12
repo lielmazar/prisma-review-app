@@ -11,8 +11,16 @@
 <header class="top">
   <a href="#/" class="brand">PRISMA review</a>
   <nav id="nav"></nav>
+  <button id="helpbtn" class="qmark" title="Screening guide (?)" aria-label="Screening guide" hidden>?</button>
   <div id="who"></div>
 </header>
+<div id="help" class="overlay" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div class="dhead"><h1 id="help-title"></h1><button id="help-close" aria-label="Close guide">✕</button></div>
+    <div class="dbody"><nav id="help-nav"></nav><article id="help-card"></article></div>
+    <div id="help-src" class="muted"></div>
+  </div>
+</div>
 <main id="view"><p class="muted">Loading…</p></main>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="app.js"></script>

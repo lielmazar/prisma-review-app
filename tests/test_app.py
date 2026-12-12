@@ -121,3 +121,18 @@ def test_lambda_handler_claims(store, monkeypatch):
           "authorizer": {"jwt": {"claims": {"sub": "x", "email": "x@y", "cognito:groups": "[admins reviewers]"}}}}}
     r = app.handler(ev, None)
     assert r["statusCode"] == 200 and '"admin": true' in r["body"]
+
+
+def test_guide_returned_with_queue(store):
+    assert call(store, B, "GET", "/api/queues/q1")["guide"] is None
+    store.put_json("queues/q1/guide.json", {"title": "G", "cards": [{"id": "a", "title": "A", "body": "x"}]})
+    assert call(store, B, "GET", "/api/queues/q1")["guide"]["cards"][0]["id"] == "a"
+
+
+def test_shipped_guides_are_valid():
+    import glob
+    import json
+    for f in glob.glob("guides/*/guide.json"):
+        g = json.load(open(f, encoding="utf-8"))
+        ids = [c["id"] for c in g["cards"]]
+        assert len(ids) == len(set(ids)) and all(c["title"] and c["body"] for c in g["cards"])

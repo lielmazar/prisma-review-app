@@ -114,7 +114,8 @@ def get_queue(store, user, q, **_):
     cfg, recs = load_queue(store, q)
     mine = my_decided_ids(store, q, user["sub"])
     return {**cfg, "id": q, "total": len(recs), "mine_done": len(mine & {r["id"] for r in recs}),
-            "order": [r["id"] for r in recs], "mine": sorted(mine)}
+            "order": [r["id"] for r in recs], "mine": sorted(mine),
+            "guide": store.get_json(f"queues/{q}/guide.json")}
 
 
 def next_record(store, user, q, query, **_):

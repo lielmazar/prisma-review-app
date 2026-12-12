@@ -63,6 +63,14 @@ python scripts/load_queue.py <path>/review_app_data/queues/domain-reviews
 
 `load_queue.py` refuses to replace a queue's records once anyone has decided on it.
 
+Each queue can have a screening guide, the cards behind the **?** icon (inclusion and exclusion rules,
+value-chain stage definitions, keys). Guides live in `guides/<queue>/guide.json` and can be replaced
+at any time; S3 versioning keeps earlier versions:
+
+```bash
+python scripts/load_guide.py guides/domain-reviews/guide.json domain-reviews
+```
+
 ## Develop locally
 
 ```bash
@@ -73,6 +81,9 @@ python -m pytest
 
 ## Using it
 
+- **Guide**: the **?** icon in the header (or the `?` key) opens the queue's screening guide; the small **?**
+  icons next to the decision buttons and the stage list open the matching card, and each stage button's
+  tooltip shows its definition.
 - **Screen**: `i` / `e` / `u` choose include, exclude or unsure; `1`–`9` toggle stages; Enter saves and
   moves to your next undecided record; ← goes back. Ctrl+Enter saves from the note box.
 - **Reconcile** (admins): disagreements first; "Finalise full agreements" closes records where all reviewers

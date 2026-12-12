@@ -54,4 +54,25 @@ th { color: var(--muted); font-weight: 600; }
 #toast { position: fixed; bottom: 1.2rem; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
          padding: .5rem 1rem; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 #toast.show { opacity: .92; }
+.qmark { width: 1.7rem; height: 1.7rem; padding: 0; border-radius: 50%; font-weight: 700; line-height: 1;
+         color: var(--accent); border-color: var(--accent); background: var(--panel); flex: none; }
+.qmark.small { width: 1.35rem; height: 1.35rem; font-size: .8rem; margin-left: .4rem; vertical-align: middle; }
+.overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 10; display: flex;
+           align-items: flex-start; justify-content: center; padding: 4vh 1rem; }
+.overlay[hidden] { display: none; }
+.dialog { background: var(--panel); color: var(--ink); border-radius: 10px; width: min(960px, 100%); max-height: 92vh;
+          display: flex; flex-direction: column; box-shadow: 0 10px 40px rgba(0, 0, 0, .3); }
+.dhead { display: flex; justify-content: space-between; align-items: center; padding: 1rem 1.3rem .6rem;
+         border-bottom: 1px solid var(--line); }
+.dhead h1 { margin: 0; font-size: 1.15rem; }
+.dbody { display: grid; grid-template-columns: 210px 1fr; min-height: 0; flex: 1; }
+#help-nav { border-right: 1px solid var(--line); padding: .6rem; overflow: auto; }
+#help-nav button { display: block; width: 100%; text-align: left; border: 0; border-radius: 6px; margin-bottom: .2rem; }
+#help-nav button.sel { background: var(--chip); color: var(--accent); font-weight: 600; }
+#help-card { padding: 1rem 1.4rem 1.4rem; overflow: auto; }
+#help-card h2 { margin-top: 0; }
+#help-card p { margin: .5rem 0; }
+#help-card ul { margin: .4rem 0 .6rem; padding-left: 1.2rem; }
+#help-src { padding: .5rem 1.3rem .8rem; font-size: .82rem; border-top: 1px solid var(--line); }
+@media (max-width: 640px) { .dbody { grid-template-columns: 1fr; } #help-nav { border-right: 0; border-bottom: 1px solid var(--line); } }
 @media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } #nav { display: none; } }

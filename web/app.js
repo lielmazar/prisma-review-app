@@ -79,6 +79,55 @@ async function api(method, path, body) {
   return data;
 }
 
+/* ---------------- screening guide (? icon) ---------------- */
+let GUIDE = null;
+function md(text) {
+  // tiny, safe subset: paragraphs, "- " lists, **bold**, *italic*; everything escaped first
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\*(.+?)\*/g, "<i>$1</i>");
+  return String(text || "").split(/\n{2,}/).map((block) => {
+    const lines = block.split("\n");
+    if (lines.every((l) => l.startsWith("- "))) return `<ul>${lines.map((l) => `<li>${inline(l.slice(2))}</li>`).join("")}</ul>`;
+    const pre = lines.filter((l) => !l.startsWith("- ")), items = lines.filter((l) => l.startsWith("- "));
+    return (pre.length ? `<p>${pre.map(inline).join("<br>")}</p>` : "") +
+      (items.length ? `<ul>${items.map((l) => `<li>${inline(l.slice(2))}</li>`).join("")}</ul>` : "");
+  }).join("");
+}
+function setGuide(g) {
+  GUIDE = g && g.cards && g.cards.length ? g : null;
+  $("#helpbtn").hidden = !GUIDE;
+}
+function openGuide(cardId) {
+  if (!GUIDE) return;
+  const box = $("#help");
+  $("#help-title").textContent = GUIDE.title || "Screening guide";
+  $("#help-src").textContent = GUIDE.source || "";
+  const show = (id) => {
+    const card = GUIDE.cards.find((c) => c.id === id) || GUIDE.cards[0];
+    $("#help-card").innerHTML = `<h2>${esc(card.title)}</h2>${md(card.body)}`;
+    $("#help-card").scrollTop = 0;
+    $("#help-nav").querySelectorAll("button").forEach((b) => b.classList.toggle("sel", b.dataset.id === card.id));
+  };
+  $("#help-nav").innerHTML = GUIDE.cards.map((c) => `<button data-id="${esc(c.id)}">${esc(c.title)}</button>`).join("");
+  $("#help-nav").querySelectorAll("button").forEach((b) => b.onclick = () => show(b.dataset.id));
+  show(cardId);
+  box.hidden = false;
+  $("#help-close").focus();
+}
+function closeGuide() { $("#help").hidden = true; }
+function initGuideUi() {
+  $("#helpbtn").onclick = () => openGuide();
+  $("#help-close").onclick = closeGuide;
+  $("#help").onclick = (e) => { if (e.target.id === "help") closeGuide(); };
+  document.addEventListener("keydown", (e) => {
+    if (!$("#help").hidden && e.key === "Escape") { closeGuide(); e.stopImmediatePropagation(); return; }
+    if (e.key === "?" && !/TEXTAREA|INPUT|SELECT/.test(e.target.tagName) && GUIDE) { e.preventDefault(); openGuide(); }
+  }, true);
+}
+const qmark = (card, label) => `<button class="qmark small" data-card="${esc(card)}" title="${esc(label)}" aria-label="${esc(label)}">?</button>`;
+function wireQmarks() {
+  document.querySelectorAll("#view .qmark[data-card]").forEach((b) => b.onclick = (e) => { e.preventDefault(); openGuide(b.dataset.card); });
+}
+
 /* ---------------- shell ---------------- */
 function renderShell() {
   const nav = $("#nav");
@@ -103,6 +152,7 @@ const routes = [
 ];
 async function route() {
   document.onkeydown = null;
+  setGuide(null);
   const h = location.hash || "#/";
   for (const [re, fn] of routes) {
     const m = h.match(re);
@@ -120,13 +170,20 @@ async function viewQueues() {
   const qs = await api("GET", "/api/queues");
   $("#view").innerHTML = `<h1>Screening queues</h1>` + (qs.length ? qs.map((q) => {
     const pct = q.total ? Math.round((100 * q.mine_done) / q.total) : 0;
+    const guideLink = ` · <a href="#" data-guide="${q.id}">Screening guide</a>`;
     const admin = ME.admin ? ` · <a href="#/q/${q.id}/reconcile">Reconcile</a> · <a href="#/q/${q.id}/stats">Agreement</a> · <a href="#" data-export="${q.id}">Export CSV</a>` : "";
     return `<div class="card"><div class="qrow"><div><div class="title">${esc(q.title)}</div>
       <div class="muted">${esc(q.description)}</div></div>
       ${ME.reviewer ? `<button class="primary" onclick="location.hash='#/q/${q.id}/screen'">${q.mine_done < q.total ? "Screen" : "Review mine"}</button>` : ""}</div>
-      <div class="meta" style="margin:.6rem 0 0">${ME.reviewer ? `You: ${q.mine_done} of ${q.total} decided` : `${q.total} records`}${admin}</div>
+      <div class="meta" style="margin:.6rem 0 0">${ME.reviewer ? `You: ${q.mine_done} of ${q.total} decided` : `${q.total} records`}${guideLink}${admin}</div>
       ${ME.reviewer ? `<div class="bar"><span style="width:${pct}%"></span></div>` : ""}</div>`;
   }).join("") : `<p class="muted">No queues loaded yet.</p>`);
+  document.querySelectorAll("[data-guide]").forEach((a) => a.onclick = async (e) => {
+    e.preventDefault();
+    const cfg = await api("GET", `/api/queues/${a.dataset.guide}`);
+    setGuide(cfg.guide);
+    if (cfg.guide) openGuide(); else toast("No guide loaded for this queue yet");
+  });
   document.querySelectorAll("[data-export]").forEach((a) => a.onclick = async (e) => {
     e.preventDefault();
     const csv = await api("GET", `/api/queues/${a.dataset.export}/export`);
@@ -139,6 +196,8 @@ async function viewQueues() {
 /* ---------------- screening ---------------- */
 async function viewScreen(q, rid) {
   const cfg = await api("GET", `/api/queues/${q}`);
+  setGuide(cfg.guide);
+  const defs = (cfg.guide && cfg.guide.field_definitions) || {};
   let rec, mine = null, locked = false;
   if (rid) ({ record: rec, mine, locked } = await api("GET", `/api/queues/${q}/records/${rid}`));
   else {
@@ -153,9 +212,9 @@ async function viewScreen(q, rid) {
   const state = { decision: mine?.decision || null, fields: JSON.parse(JSON.stringify(mine?.fields || {})), note: mine?.note || "" };
   const idx = cfg.order.indexOf(rec.id);
   const fieldsHtml = Object.entries(cfg.fields || {}).map(([name, spec]) => `
-    <div class="muted" style="font-size:.9rem">${esc(spec.label)}${spec.help ? ` — ${esc(spec.help)}` : ""}</div>
+    <div class="muted" style="font-size:.9rem">${esc(spec.label)}${spec.help ? ` — ${esc(spec.help)}` : ""}${cfg.guide ? qmark("stage-definitions", "Stage definitions") : ""}</div>
     <div class="chips" data-field="${esc(name)}">${spec.options.map((o, i) =>
-      `<button class="chip" data-o="${esc(o)}" title="${esc(o)}">${esc((spec.labels || {})[o] || o)}<kbd>${i + 1}</kbd></button>`).join("")}</div>`).join("");
+      `<button class="chip" data-o="${esc(o)}" title="${esc(o + ((defs[name] || {})[o] ? ": " + defs[name][o] : ""))}">${esc((spec.labels || {})[o] || o)}<kbd>${i + 1}</kbd></button>`).join("")}</div>`).join("");
   const link = rec.doi ? `https://doi.org/${rec.doi}` : rec.url;
   $("#view").innerHTML = `
     <div class="meta">${esc(cfg.title)} · record ${idx + 1} of ${cfg.total} · you have decided ${cfg.mine_done}
@@ -168,7 +227,8 @@ async function viewScreen(q, rid) {
     </div>
     <div class="card">
       <div class="actions">${cfg.options.map((o) =>
-        `<button class="dec" data-v="${esc(o.value)}">${esc(o.label)}<kbd>${esc(o.key)}</kbd></button>`).join("")}</div>
+        `<button class="dec" data-v="${esc(o.value)}">${esc(o.label)}<kbd>${esc(o.key)}</kbd></button>`).join("")}
+        ${cfg.guide ? qmark("include", "Inclusion and exclusion rules") : ""}</div>
       ${fieldsHtml}
       <textarea id="note" placeholder="Note (optional)">${esc(state.note)}</textarea>
       <div class="nav2">
@@ -204,6 +264,7 @@ async function viewScreen(q, rid) {
   $("#prev").onclick = () => idx > 0 && go(cfg.order[idx - 1]);
   const firstField = Object.keys(cfg.fields || {})[0];
   document.onkeydown = (e) => {
+    if (!$("#help").hidden) return;
     if (e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) {
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) save();
       return;
@@ -217,6 +278,7 @@ async function viewScreen(q, rid) {
     if (e.key === "ArrowLeft" && idx > 0) go(cfg.order[idx - 1]);
   };
   paint();
+  wireQmarks();
   history.replaceState(null, "", `#/q/${q}/screen/${encodeURIComponent(rec.id)}`);
 }
 
@@ -224,6 +286,7 @@ async function viewScreen(q, rid) {
 async function viewReconcile(q) {
   const filter = store.get("recFilter") || "disagree";
   const [cfg, data] = await Promise.all([api("GET", `/api/queues/${q}`), api("GET", `/api/queues/${q}/reconcile?filter=${filter}`)]);
+  setGuide(cfg.guide);
   const fname = Object.keys(cfg.fields || {})[0];
   const fv = (d) => (fname && d?.fields?.[fname]?.length ? ` <span class="muted">${esc(d.fields[fname].join(", "))}</span>` : "");
   const agreeIdentical = data.items.filter((i) => i.status === "agree" && !i.fields_differ);
@@ -312,6 +375,7 @@ async function viewStats(q) {
 (async () => {
   try {
     await auth.init();
+    initGuideUi();
     ME = await api("GET", "/api/me");
     renderShell();
     window.addEventListener("hashchange", route);

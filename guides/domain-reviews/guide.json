@@ -1,0 +1,54 @@
+{
+  "title": "Screening guide: domain reviews",
+  "source": "Protocol sections 2 and 4 (step 1), decisions D3 and D11. Stage definitions are working definitions for this queue.",
+  "cards": [
+    {
+      "id": "task",
+      "title": "What you are deciding",
+      "body": "Each record is a candidate **review** of ML/AI in sustainable hydrocarbon fuels research. Confirmed reviews are split, within each value-chain stage, into seed reviews and evaluation reviews; the works cited by the evaluation reviews become the known-item set K used to measure recall.\n\nFor every record decide:\n- **Include**: a review whose main subject is ML/AI applied to sustainable fuels (see *Include*).\n- **Exclude**: fails any rule in *Exclude*.\n- **Unsure**: you cannot decide from the title, abstract and link; say why in the note.\n\nFor **Include**, tag every value-chain stage the review covers (see *Value-chain stages*).\n\nScreening is blind: you never see Claude's draft or the other reviewer's decision. You can change a decision until the record is reconciled."
+    },
+    {
+      "id": "include",
+      "title": "Include",
+      "body": "All four must hold.\n\n**1. It is a review.** Narrative, critical, systematic, scoping, mini or state-of-the-art reviews; meta-analyses; bibliometric or scientometric studies; book chapters that review a literature.\n\n**2. ML/AI is central.** A large part of the review is about data-driven ML or AI models: supervised or unsupervised learning, neural networks and deep learning, Gaussian processes, tree ensembles, reinforcement learning, language models, digital twins built on such models. Metaheuristic optimisers (GA, PSO) count only when coupled with such a model.\n\n**3. The fuels are in scope** (protocol section 2): liquid or gaseous fuels from biomass, wastes (plastics included), or captured CO2 with low-carbon hydrogen. Examples: biodiesel (FAME), renewable diesel (HVO), sustainable aviation fuel, bio-oil and biocrude upgraded to fuel, bio-gasoline, Fischer–Tropsch and other synthetic (e-)fuels; and the use of these fuels in engines and combustion.\n\n**4. English, published 2010–2026.**\n\nA review that covers fuels **and** chemicals or materials is included when fuels are a main product, not a side mention."
+    },
+    {
+      "id": "exclude",
+      "title": "Exclude",
+      "body": "Exclude when any one applies.\n\n**Not a review:** primary research article (even with a literature section), thesis or dissertation, editorial or foreword, lecture or conference slides, erratum, peer-review report or decision letter.\n\n**ML/AI not central:** ML named only in passing, in one short section, or as a future direction; response-surface methodology, regression or mechanistic models alone; \"AI\" named but not used.\n\n**Fuel out of scope:**\n- hydrogen, electricity or heat as the end product (including waste-to-energy power plants and fuel cells);\n- solid fuels and carbons: biochar, hydrochar, briquettes, pellets, torrefied biomass;\n- chemicals, materials or bioproducts only (for example lignin to aromatics, bioplastics, enzymes);\n- fossil fuels, unless blended with a sustainable component;\n- crops, microalgae or wastes used for food, feed, pharma or remediation rather than fuel.\n\n**D3, bio-alcohols, biogas and biomethane:** exclude reviews of their *production* (fermentation to ethanol or butanol, anaerobic digestion, biogas upgrading). Include them only as, or in, drop-in blends with hydrocarbon fuels (for example ethanol–diesel or butanol blends in engines).\n\n**D11, general engine and combustion reviews:** include only when the abstract covers sustainable fuels explicitly (biodiesel, biofuels, alternative or renewable fuels); otherwise exclude."
+    },
+    {
+      "id": "unsure",
+      "title": "When to choose Unsure",
+      "body": "- No abstract and the title does not settle it; open the DOI link first.\n- The share of ML/AI in the review cannot be judged from the abstract.\n- The product mix (fuel or not) stays unclear.\n- It may be a second version of a record already seen (preprint and published article, or two records of one chapter); note the other title.\n\nA **preprint** of a review is judged like a published review; write \"preprint\" in the note (decision D7 excludes preprints only among primary studies).\n\nWrite one line in the note saying what is missing. Unsure records are settled at reconciliation."
+    },
+    {
+      "id": "stages",
+      "title": "Value-chain stages",
+      "body": "Tag **every** stage the review covers, not only the main one; the primary stage is assigned later (protocol section 4, step 2). Use **Whole chain** when the review spans three or more stages without a main one, or is a bibliometric map of the field, and tag the stages it covers in detail as well.\n\nKeys 1–9 toggle the stages in the order shown on the screening card. Each stage's definition is on the next card and in the tooltip of its button."
+    },
+    {
+      "id": "stage-definitions",
+      "title": "Stage definitions",
+      "body": "**Feedstock (FEED).** Producing, characterising, selecting and supplying raw material for fuels: oil crops and energy crops, lignocellulosic and waste biomass, plastics as feedstock, microalgae and oleaginous microbes cultivated for fuel; yield and availability forecasting; feedstock property prediction and pretreatment aimed at fuel.\n\n**Biodiesel production (BD).** Making FAME biodiesel: transesterification and esterification, catalysts, process conditions, yield prediction and optimisation, purification.\n\n**Thermochemical conversion (TC).** Pyrolysis and co-pyrolysis (biomass and plastics), gasification to syngas for fuels, hydrothermal liquefaction and carbonization to biocrude, torrefaction only as a step to liquid or gaseous fuel; product yield and composition, kinetics, reactor modelling.\n\n**Biochemical conversion and biorefineries (BC).** Microbial and enzymatic routes to drop-in or lipid-based fuels, integrated biorefineries whose products include fuels; bio-alcohol and biogas production only within D3.\n\n**Upgrading and synthetic fuels (UP).** Bio-oil and biocrude upgrading, hydrotreating and hydrodeoxygenation, HVO and renewable diesel, SAF pathways (HEFA, alcohol-to-jet, FT-SPK), Fischer–Tropsch synthesis, CO2 hydrogenation, power-to-liquid and other e-fuels, catalyst design for these.\n\n**Fuel properties and design (PROP).** Predicting fuel properties (cetane and octane number, viscosity, density, heating value, cold-flow, stability), composition analysis and spectroscopy-based quality control, blend formulation and inverse fuel design.\n\n**Engines, combustion, emissions (USE).** Engine performance and emissions with sustainable fuels or blends, combustion modelling and kinetics, spray and ignition, engine calibration and control with these fuels.\n\n**Supply chain, LCA, techno-economics (SYS).** Logistics, siting and network design, life-cycle assessment, techno-economic analysis, market, policy and production forecasting.\n\n**Whole chain or bibliometric (BROAD).** The whole biofuel value chain or three or more stages without a main one; bibliometric or scientometric maps of the field."
+    },
+    {
+      "id": "keys",
+      "title": "Keys and workflow",
+      "body": "- **i / e / u**: Include, Exclude, Unsure\n- **1–9**: toggle a stage\n- **Enter**: save and go to your next undecided record; **Ctrl+Enter** saves from the note box\n- **←**: previous record\n- **?**: open this guide\n\nRecords come in a fixed random order, the same for every reviewer. Decide on title and abstract; open the DOI link when the abstract is missing or not decisive."
+    }
+  ],
+  "field_definitions": {
+    "stage": {
+      "FEED": "Raw material for fuels: crops, biomass, wastes, plastics, microalgae cultivated for fuel; availability, characterisation, pretreatment",
+      "BD": "FAME biodiesel production: transesterification, catalysts, yield and process optimisation",
+      "TC": "Pyrolysis, co-pyrolysis, gasification to syngas for fuel, hydrothermal liquefaction",
+      "BC": "Microbial and enzymatic routes to fuels; biorefineries whose products include fuels (bio-alcohols and biogas only within D3)",
+      "UP": "Upgrading and synthetic fuels: hydrotreating, HDO, HVO, SAF pathways, Fischer–Tropsch, CO2 hydrogenation, e-fuels",
+      "PROP": "Fuel property prediction, composition and quality control, blend formulation, fuel design",
+      "USE": "Engines, combustion and emissions with sustainable fuels or blends",
+      "SYS": "Supply chain, logistics, life-cycle assessment, techno-economics, policy and market",
+      "BROAD": "Whole value chain (three or more stages, no main one) or bibliometric map of the field"
+    }
+  }
+}
