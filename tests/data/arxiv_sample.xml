@@ -1,0 +1,28 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/JnWQUPErK1D3d6YQIEb/KkL4qhA</id>
+  <title>arXiv Query: search_query=abs:biodiesel AND abs:"neural network"&amp;id_list=&amp;start=0&amp;max_results=2</title>
+  <updated>2026-12-12T05:06:15Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=abs:biodiesel+AND+abs:%22neural+network%22&amp;start=0&amp;max_results=2&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>2</opensearch:itemsPerPage>
+  <opensearch:totalResults>1</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2412.17006v1</id>
+    <title>Resilience Dynamics in Coupled Natural-Industrial Systems: A Surrogate Modeling Approach for Assessing Climate Change Impacts on Industrial Ecosystems</title>
+    <updated>2024-12-22T13:00:14Z</updated>
+    <link href="https://arxiv.org/abs/2412.17006v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2412.17006v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Industrial ecosystems are coupled with natural systems through utilization of feedstocks and waste disposal. To ensure resilience in production of industrial systems under the threat of climate change scenarios, it is necessary to evaluate the impact of this coupling on productivity and waste generation. In this work, we present a novel methodology for modeling and assessing the resilience of coupled natural-industrial ecosystems under climate change scenarios. We develop a computationally efficient framework that integrates liquid time-constant (LTC) neural networks as surrogate models to capture complex, nonlinear dynamics of coupled agricultural and industrial systems. The approach is demonstrated through a case study of a soybean-based biodiesel production network in Champaign County, Illinois. LTC models are trained to capture dynamics of nodes and are then coupled and driven by statistically downscaled climate projections for RCP 4.5 and 8.5 scenarios from 2006-2096. The framework enables rapid simulation of system-wide material flow dynamics and exploration of cascading effects from climate-induced disruptions. Results reveal non-linear behaviors and potential tipping points in system resilience under different climate scenarios and farm sizes. The RCP 8.5 scenario led to earlier and more frequent production failures, increased reliance on imports for smaller farms, and complex patterns of waste accumulation and stock levels. The methodology provides valuable insights into system vulnerabilities and adaptive capacities, offering decision support for enhancing the resilience and sustainability of coupled natural-industrial ecosystems in the face of climate change. The framework's adaptability suggests potential applications across various industrial ecosystems and climate-sensitive sectors</summary>
+    <category term="eess.SY" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-12-22T13:00:14Z</published>
+    <arxiv:comment>25 pages, 8 Figures</arxiv:comment>
+    <arxiv:primary_category term="eess.SY"/>
+    <author>
+      <name>William Farlessyost</name>
+    </author>
+    <author>
+      <name>Shweta Singh</name>
+    </author>
+  </entry>
+</feed>
