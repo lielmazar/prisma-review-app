@@ -140,7 +140,7 @@
    },
    {
     "id": "Q7",
-    "q": "Is the review mainly about producing bio-alcohols, biogas or biomethane?",
+    "q": "Is the review mainly about producing bio-alcohols, or biogas or biomethane for heat, power or the gas grid?",
     "help": "See list X.",
     "list": "X",
     "exclude_on": "yes",
@@ -310,7 +310,7 @@
      "code": "F6",
      "name": "Renewable gaseous fuels used in engines",
      "examples": "bio-LNG, bio-CNG, e-methane, renewable propane (bio-LPG), renewable DME; biogas in dual-fuel engines",
-     "source": "US RFS (renewable CNG and LNG); their production is limited by list X"
+     "source": "US RFS (renewable CNG and LNG); biogas for heat, power or the grid is excluded by list X"
     },
     {
      "code": "F7",
@@ -439,7 +439,7 @@
     {
      "code": "P3",
      "name": "Syngas for fuel synthesis",
-     "examples": "for Fischer-Tropsch, methanol, DME or gas fermentation to fuels",
+     "examples": "producer gas from gasification, or biogas reformed to syngas, for Fischer-Tropsch, methanol, DME or gas fermentation to fuels",
      "source": "ASTM D7566 Annex A1"
     },
     {
@@ -543,7 +543,7 @@
      "code": "R-AD",
      "name": "Anaerobic digestion",
      "family": "BIO",
-     "examples": "limited by list X",
+     "examples": "biogas for heat, power or the grid is excluded by list X",
      "source": "US RFS D5 (renewable CNG and LNG)"
     },
     {
@@ -641,7 +641,7 @@
    "used_by": [
     "Q7"
    ],
-   "intro": "Answer Yes when the review is mainly about one of these. Answer No when the alcohol, biogas or biomethane is studied as a fuel blend component, in engines alongside hydrocarbon fuels, or as a precursor to an in-scope fuel.",
+   "intro": "Answer Yes when the review is mainly about one of these. Answer No when the alcohol is studied as a fuel blend component, in engines or as a precursor to an in-scope fuel; and when the biogas or biomethane is upgraded or liquefied for transport (bio-CNG, bio-LNG), used in engines, or reformed to syngas for fuel synthesis (Fischer-Tropsch, methanol). Biogas is the product of anaerobic digestion; producer gas or syngas from gasification is not biogas (list P, item P3).",
    "items": [
     {
      "code": "X1",
@@ -651,8 +651,8 @@
     },
     {
      "code": "X2",
-     "name": "Producing biogas or biomethane",
-     "examples": "anaerobic digestion, biogas yield prediction, biogas upgrading for grid, heat or power",
+     "name": "Producing biogas or biomethane for heat, power or the gas grid",
+     "examples": "anaerobic digestion and biogas yield prediction, upgrading for grid injection, combined heat and power, when no transport-fuel, engine or fuel-synthesis use is named",
      "source": "Review scope rule"
     }
    ],
@@ -663,5 +663,5 @@
  "reviewers_required": 2,
  "ai_raters": true,
  "created": "2026-12-12",
- "revised": "2026-12-12: eligibility tree v2 (renewable source, fuel, blend component, precursor) with in-scope lists"
+ "revised": "2026-12-12: eligibility tree v2 with in-scope lists; X2 narrowed to biogas or biomethane for heat, power or the gas grid"
 }

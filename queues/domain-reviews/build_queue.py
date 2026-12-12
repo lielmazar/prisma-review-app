@@ -78,7 +78,7 @@ LISTS = {
              "source": f"{RED}, renewable fuels of non-biological origin"},
             {"code": "F6", "name": "Renewable gaseous fuels used in engines",
              "examples": "bio-LNG, bio-CNG, e-methane, renewable propane (bio-LPG), renewable DME; biogas in dual-fuel engines",
-             "source": "US RFS (renewable CNG and LNG); their production is limited by list X"},
+             "source": "US RFS (renewable CNG and LNG); biogas for heat, power or the grid is excluded by list X"},
             {"code": "F7", "name": "Marine and other renewable liquid fuels",
              "examples": "bio-methanol for ships, biocrude or bio-oil marine blends, renewable fuel oil",
              "source": "IMO and EU FuelEU Maritime fuel categories"},
@@ -125,7 +125,7 @@ LISTS = {
         "items": [
             {"code": "P1", "name": "Bio-oil or pyrolysis oil for upgrading", "examples": "from biomass, plastics or tyres", "source": "ICAO SAF conversion processes (pathways under evaluation)"},
             {"code": "P2", "name": "Biocrude from hydrothermal liquefaction", "examples": "algal or sludge biocrude", "source": "IEA Bioenergy Task 39"},
-            {"code": "P3", "name": "Syngas for fuel synthesis", "examples": "for Fischer-Tropsch, methanol, DME or gas fermentation to fuels", "source": "ASTM D7566 Annex A1"},
+            {"code": "P3", "name": "Syngas for fuel synthesis", "examples": "producer gas from gasification, or biogas reformed to syngas, for Fischer-Tropsch, methanol, DME or gas fermentation to fuels", "source": "ASTM D7566 Annex A1"},
             {"code": "P4", "name": "Lipids and fatty acids for biodiesel or hydroprocessed fuels", "examples": "microbial, algal or waste lipids", "source": "ASTM D7566 Annex A2"},
             {"code": "P5", "name": "Sugars and hydrolysates for fuel production", "examples": "only when the stated end use is fuel", "source": "ASTM D7566 Annex A3"},
             {"code": "P6", "name": "Alcohols as jet or diesel precursors", "examples": "ethanol or isobutanol to jet (alcohol-to-jet)", "source": "ASTM D7566 Annexes A5, A8"},
@@ -149,7 +149,7 @@ LISTS = {
             {"code": "R-LEV", "name": "Synthesis of levulinate esters and furanic fuels", "family": "CHEM", "examples": "", "source": "-"},
             {"code": "R-FERM", "name": "Fermentation in which organisms make the fuel", "family": "BIO", "examples": "alcohols (limited by list X), farnesene (SIP), microbial hydrocarbons", "source": "ASTM D7566 Annex A3"},
             {"code": "R-MICRO", "name": "Microbial or algal fuel synthesis in vivo", "family": "BIO", "examples": "engineered strains secreting alkanes", "source": "-"},
-            {"code": "R-AD", "name": "Anaerobic digestion", "family": "BIO", "examples": "limited by list X", "source": "US RFS D5 (renewable CNG and LNG)"},
+            {"code": "R-AD", "name": "Anaerobic digestion", "family": "BIO", "examples": "biogas for heat, power or the grid is excluded by list X", "source": "US RFS D5 (renewable CNG and LNG)"},
             {"code": "R-PYR", "name": "Pyrolysis and co-pyrolysis with upgrading", "family": "THERMO", "examples": "fast, catalytic, hydropyrolysis", "source": "ICAO SAF conversion processes"},
             {"code": "R-HTL", "name": "Hydrothermal liquefaction with upgrading", "family": "THERMO", "examples": "", "source": "IEA Bioenergy Task 39"},
             {"code": "R-GAS", "name": "Gasification", "family": "THERMO", "examples": "to syngas for fuel synthesis", "source": "ASTM D7566 Annex A1"},
@@ -169,14 +169,18 @@ LISTS = {
     "X": {
         "title": "Excluded production topics",
         "used_by": ["Q7"],
-        "intro": "Answer Yes when the review is mainly about one of these. Answer No when the alcohol, biogas or biomethane is "
-                 "studied as a fuel blend component, in engines alongside hydrocarbon fuels, or as a precursor to an in-scope fuel.",
+        "intro": "Answer Yes when the review is mainly about one of these. Answer No when the alcohol is studied as a fuel blend "
+                 "component, in engines or as a precursor to an in-scope fuel; and when the biogas or biomethane is upgraded or "
+                 "liquefied for transport (bio-CNG, bio-LNG), used in engines, or reformed to syngas for fuel synthesis "
+                 "(Fischer-Tropsch, methanol). Biogas is the product of anaerobic digestion; producer gas or syngas from gasification "
+                 "is not biogas (list P, item P3).",
         "items": [
             {"code": "X1", "name": "Producing bio-alcohols by fermentation",
              "examples": "pretreatment, hydrolysis and fermentation to ethanol or butanol, with no study of the alcohol in fuels or as a jet precursor",
              "source": "Review scope rule"},
-            {"code": "X2", "name": "Producing biogas or biomethane",
-             "examples": "anaerobic digestion, biogas yield prediction, biogas upgrading for grid, heat or power", "source": "Review scope rule"},
+            {"code": "X2", "name": "Producing biogas or biomethane for heat, power or the gas grid",
+             "examples": "anaerobic digestion and biogas yield prediction, upgrading for grid injection, combined heat and power, "
+                         "when no transport-fuel, engine or fuel-synthesis use is named", "source": "Review scope rule"},
         ],
         "out": [], "borderline": [],
     },
@@ -216,7 +220,7 @@ TREE = {
             {"id": "Q6", "q": "Does the conversion route covered make an in-scope fuel precursor with a stated fuel destination?",
              "help": "See list P. The title or abstract must name the fuel destination.", "list": "P"},
         ]},
-        {"id": "Q7", "q": "Is the review mainly about producing bio-alcohols, biogas or biomethane?",
+        {"id": "Q7", "q": "Is the review mainly about producing bio-alcohols, or biogas or biomethane for heat, power or the gas grid?",
          "help": "See list X.", "list": "X",
          "exclude_on": "yes", "reason": "EX-ALCGAS: bio-alcohol, biogas or biomethane production"},
     ],
@@ -263,7 +267,7 @@ QUEUE = {
     "reviewers_required": 2,
     "ai_raters": True,
     "created": "2026-12-12",
-    "revised": "2026-12-12: eligibility tree v2 (renewable source, fuel, blend component, precursor) with in-scope lists",
+    "revised": "2026-12-12: eligibility tree v2 with in-scope lists; X2 narrowed to biogas or biomethane for heat, power or the gas grid",
 }
 
 if __name__ == "__main__":
