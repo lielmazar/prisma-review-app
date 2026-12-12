@@ -106,7 +106,7 @@ Then add the `McpUrl` stack output as a custom connector, sign in with the rater
 
 ### Design aid
 
-Claude's own draft classification of the 255 candidates (`design_aid` in records.json, and
+Claude's own draft classification of the 254 candidates (`design_aid` in records.json, and
 `queues/<q>/design_aid/claude/`) is a research-design aid, not a rating: it set the candidate list and the
 draft coverage table. `scripts/park_design_aid.py` moves AI decisions out of the raters' area.
 

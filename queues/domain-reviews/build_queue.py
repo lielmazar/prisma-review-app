@@ -248,7 +248,7 @@ TREE = {
 
 QUEUE = {
     "title": "Domain reviews: confirm scope (round 1)",
-    "description": "255 candidate reviews in random order. Answer the eligibility tree for each; for an included review the "
+    "description": "254 candidate reviews in random order. Answer the eligibility tree for each; for an included review the "
                    "stage tree then gives its primary value-chain stage. Tag any other stage it covers in depth.",
     "options": [{"value": "include", "label": "Include", "key": "i"},
                 {"value": "exclude", "label": "Exclude", "key": "e"},
